@@ -141,7 +141,8 @@
       agents: m.agents.map(function (a) { return { id: aid.get(a), parent: a.parent ? aid.get(byId.get(a.parent)) : null, group: gid.get(a.g), label: a.label, weight: a.weight }; }),
       links: m.links.map(function (l) { return { a: aid.get(l.a), b: aid.get(l.b), n: l.n }; }),
       human: m.agents.filter(function (a) { return a.human; }).map(function (a) { return { to: aid.get(a), n: a.human }; }),
-      auto: m.agents.filter(function (a) { return a.auto; }).map(function (a) { return { to: aid.get(a), n: a.auto }; })
+      auto: m.agents.filter(function (a) { return a.auto; }).map(function (a) { return { to: aid.get(a), n: a.auto }; }),
+      sources: (Array.isArray(data.sources) ? data.sources : []).slice(0, 12).map(function (x) { return { tool: String(x.tool || '').slice(0, 24), agents: +x.agents || 0, accounts: +x.accounts || 0 }; })
     };
   }
 
@@ -438,30 +439,48 @@
     return { svg: o.join(''), width: W, height: H, stats: s, groups: gs.map(function (g) { return { name: g.name, agents: g.n, prompts: g.human }; }), title: title, subtitle: sub };
   }
 
-  /* ---------- 4. reader for Claude Code session files ----------
-   * Layout on disk:  <project>/<session>.jsonl
-   *                  <project>/<session>/subagents/agent-<id>.jsonl  (+ .meta.json)
+  /* ---------- 4. reader for session files ----------
+   * Understands three layouts, told apart by file path, from as many folders and accounts as you add:
+   *   Claude Code   <project>/<session>.jsonl  and  <project>/<session>/subagents/agent-<id>.jsonl (+ .meta.json)
+   *   Codex         sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl
+   *   Antigravity   brain/<id>/.system_generated/logs/transcript.jsonl
    * Keeps counts, days, the last part of each project folder's name, session titles and the short
    * description of each subagent's task. Never keeps the body of a message or any tool output.
    */
-  function claudeReader() {
-    var agents = new Map(), toolOwner = new Map(), metas = new Map(), DAY = 86400000;
-    var MAIN = /^(?:.*\/)?([^\/]+)\/([^\/]+)\.jsonl$/, SUB = /^(?:.*\/)?([^\/]+)\/([^\/]+)\/subagents\/(agent-[^\/]+)\.(jsonl|meta\.json)$/;
-    function wants(rel) {
-      rel = rel.replace(/\\/g, '/');
-      if (SUB.test(rel)) return true;
-      var m = MAIN.exec(rel);
-      return !!m && rel.indexOf('/subagents/') < 0 && rel.indexOf('/tool-results/') < 0;
+  var TOOLS = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+  function sessionReader() {
+    var agents = new Map(), toolOwner = new Map(), DAY = 86400000, accounts = new Map();
+    var SUB = /(?:^|\/)([^\/]+)\/([^\/]+)\/subagents\/agent-([^\/]+)\.(jsonl|meta\.json)$/;
+    var CODEX = /(?:^|\/)rollout-[^\/]*?([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})\.jsonl$/;
+    var ANTI = /(?:^|\/)(?:([^\/]+)\/[^\/]+\/)?brain\/([^\/]+)\/\.system_generated\/logs\/transcript\.jsonl$/;
+    var MAIN = /(?:^|\/)([^\/]+)\/([^\/]+)\.jsonl$/;
+    function norm(rel) { return String(rel).replace(/\\/g, '/'); }
+    function classify(rel) {
+      var m;
+      if ((m = SUB.exec(rel))) return { tool: 'claude', sub: true, proj: m[1], session: m[2], native: m[3], meta: m[4] !== 'jsonl' };
+      if ((m = CODEX.exec(rel))) return { tool: 'codex', native: m[1].toLowerCase() };
+      if ((m = ANTI.exec(rel))) return { tool: 'antigravity', native: m[2], acct: m[1] || '' };
+      if (/\/(\.system_generated|chunks|tool-results|subagents|memory)\//.test('/' + rel) || /(^|\/)history\.jsonl$/.test(rel)) return null;
+      if ((m = MAIN.exec(rel))) return { tool: 'claude', sub: false, proj: m[1], session: m[2], native: m[2] };
+      return null;
+    }
+    function wants(rel) { return !!classify(norm(rel)); }
+    function account(tool, id) {
+      if (!id) return -1;
+      var k = tool + ':' + id; if (!accounts.has(k)) accounts.set(k, accounts.size);
+      return accounts.get(k);
     }
     function agentFor(rel) {
-      rel = rel.replace(/\\/g, '/');
-      var m = SUB.exec(rel), key, a;
-      if (m) { key = m[1] + '/' + m[2] + '/' + m[3]; a = agents.get(key); if (!a) agents.set(key, a = blank(key, m[1], m[1] + '/' + m[2], true)); return a; }
-      m = MAIN.exec(rel); if (!m) return null;
-      key = m[1] + '/' + m[2]; a = agents.get(key); if (!a) agents.set(key, a = blank(key, m[1], null, false));
-      return a;
+      var c = classify(norm(rel)); if (!c) return null;
+      var key = c.tool + ':' + (c.sub ? c.session + '/' : '') + c.native, a = agents.get(key);
+      if (!a) {
+        a = { key: key, tool: c.tool, sub: !!c.sub, proj: c.proj || '', session: c.sub ? 'claude:' + c.session : null, native: c.native,
+          days: new Map(), title: '', cwd: '', toolUseId: null, acct: -1, spawned: false, parentNative: null, files: new Set() };
+        if (c.acct) a.acct = account(c.tool, c.acct);
+        agents.set(key, a);
+      }
+      return { a: a, c: c };
     }
-    function blank(key, proj, session, sub) { return { key: key, proj: proj, session: session, sub: sub, days: new Map(), title: '', cwd: '', toolUseId: null }; }
     function bump(a, ts, slot) {
       var t = Date.parse(ts); if (!(t > 0)) return;
       var d = Math.floor(t / DAY), row = a.days.get(d); if (!row) a.days.set(d, row = [0, 0, 0]);
@@ -472,18 +491,18 @@
       if (Array.isArray(c) && c.length && c.every(function (b) { return b && b.type === 'text'; })) return String(c[0].text || '');
       return null;
     }
-    function line(a, text) {
-      if (text.length < 2) return;
+    var CLAUDE_TYPES = { 'custom-title': 1, 'agent-name': 1, summary: 1, user: 1, assistant: 1, 'session-owner': 1 };
+    function claudeLine(a, text) {
       var o;
       if (text.charCodeAt(1) === 34 && text.lastIndexOf('{"type":"', 0) === 0) {
-        var end = text.indexOf('"', 9), type = text.slice(9, end);
-        if (type !== 'custom-title' && type !== 'agent-name' && type !== 'summary' && type !== 'user' && type !== 'assistant') return;
+        if (!CLAUDE_TYPES[text.slice(9, text.indexOf('"', 9))]) return;
       }
       try { o = JSON.parse(text); } catch (e) { return; }
       if (!o || typeof o !== 'object') return;
       if (o.type === 'custom-title') { if (o.customTitle) a.title = String(o.customTitle); return; }
       if (o.type === 'agent-name') { if (o.agentName && !a.title) a.title = String(o.agentName); return; }
       if (o.type === 'summary') { if (o.summary && !a.title) a.title = String(o.summary); return; }
+      if (o.type === 'session-owner') { if (o.accountUuid) a.acct = account('claude', o.accountUuid); return; }
       if (o.cwd && !a.cwd) a.cwd = String(o.cwd);
       if (o.type === 'assistant') {
         bump(a, o.timestamp, 0);
@@ -502,16 +521,47 @@
         bump(a, o.timestamp, auto ? 2 : 1);
       }
     }
+    var CODEX_HEAD = /^\{"timestamp":"[^"]*","type":"([a-z_]+)"/, CODEX_WORK = { function_call: 1, custom_tool_call: 1, local_shell_call: 1 };
+    function codexLine(a, text) {
+      var m = CODEX_HEAD.exec(text.slice(0, 90)), o;
+      if (m && m[1] !== 'response_item' && m[1] !== 'event_msg' && m[1] !== 'session_meta') return;
+      try { o = JSON.parse(text); } catch (e) { return; }
+      var p = o && o.payload; if (!p || typeof p !== 'object') return;
+      if (o.type === 'session_meta') {
+        if (p.cwd && !a.cwd) a.cwd = String(p.cwd);
+        if (p.creator_account_id) a.acct = account('codex', p.creator_account_id);
+        var src = p.source, spawn = src && typeof src === 'object' && src.subagent && src.subagent.thread_spawn;
+        if (spawn && spawn.parent_thread_id) a.parentNative = String(spawn.parent_thread_id).toLowerCase();
+        if (p.thread_source === 'subagent' || (src && typeof src === 'object' && src.subagent)) a.spawned = true;
+      } else if (o.type === 'response_item') {
+        if ((p.type === 'message' && p.role === 'assistant') || CODEX_WORK[p.type]) bump(a, o.timestamp, 0);
+      } else if (o.type === 'event_msg' && p.type === 'task_started') bump(a, o.timestamp, 1);
+    }
+    function antiLine(a, text) {
+      var o; try { o = JSON.parse(text); } catch (e) { return; }
+      if (!o || typeof o !== 'object') return;
+      if (o.type === 'USER_INPUT') bump(a, o.created_at, 1);
+      else if (o.source === 'MODEL' && o.status === 'DONE') bump(a, o.created_at, 0);
+    }
+    function lineFn(tool) { return tool === 'claude' ? claudeLine : tool === 'codex' ? codexLine : antiLine; }
+    // one file is read once, even if its folder is added twice
+    function claim(rel) {
+      var r = agentFor(rel); if (!r) return null;
+      var tag = r.c.meta ? 'meta' : 'log'; if (r.a.files.has(tag)) return null;
+      r.a.files.add(tag); return r;
+    }
     function addFile(rel, text) {
-      rel = rel.replace(/\\/g, '/');
-      var a = agentFor(rel); if (!a) return;
-      if (/\.meta\.json$/.test(rel)) { try { var m = JSON.parse(text); if (m && m.toolUseId) a.toolUseId = String(m.toolUseId); if (m && m.description) a.title = String(m.description); } catch (e) {} return; }
-      var start = 0, n = text.length;
-      while (start < n) { var nl = text.indexOf('\n', start); if (nl < 0) nl = n; line(a, text.slice(start, nl)); start = nl + 1; }
+      var r = claim(rel); if (!r) return;
+      var a = r.a;
+      if (r.c.meta) { try { var m = JSON.parse(text); if (m && m.toolUseId) a.toolUseId = String(m.toolUseId); if (m && m.description) a.title = String(m.description); } catch (e) {} return; }
+      var fn = lineFn(a.tool), start = 0, n = text.length;
+      while (start < n) { var nl = text.indexOf('\n', start); if (nl < 0) nl = n; if (nl - start > 1) fn(a, text.slice(start, nl)); start = nl + 1; }
     }
     function open(rel) {
-      var a = agentFor(rel);
-      return { line: function (t) { if (a) line(a, t); } };
+      var r = claim(rel);
+      if (!r || r.c.meta) return { line: function () {} };
+      var fn = lineFn(r.a.tool), a = r.a;
+      return { line: function (t) { if (t.length > 1) fn(a, t); } };
     }
     // last part of the folder path; a home folder is named after the account, so call it Home
     function baseName(p) {
@@ -520,37 +570,80 @@
       var parts = p.split(/[\\\/]/).filter(Boolean); return parts.length ? parts[parts.length - 1] : '';
     }
     function dirName(d) { return /^-(Users|home)-[^-]+$/.test(d) || /^[A-Za-z]--Users-[^-]+$/.test(d) ? 'Home' : (d.replace(/^-+/, '').split('-').pop() || 'project'); }
+
+    /* finish({ days, now, overlay }) -> data in the documented format.
+     * overlay (optional) comes from an orchestrator's own records, for example T3 Code:
+     *   { threads: [{ id, parent, group, title, natives: [session ids], weight, human, auto }], links: [{ a, b, n }] }
+     * A thread in the overlay stands in for the session files it names, so nothing is counted twice,
+     * and the overlay says who started whom and which prompts a person typed. */
     function finish(opts) {
       opts = opts || {};
       var now = opts.now || Date.now(), days = opts.days == null ? 30 : +opts.days;
       var today = Math.floor(now / DAY), from = days > 0 ? today - days + 1 : -Infinity, lo = Infinity, hi = -Infinity;
-      var list = [], groups = new Map(), idOf = new Map(), k = 0;
+      var live = [];
       agents.forEach(function (a) {
         var turns = 0, prompts = 0, autos = 0;
         a.days.forEach(function (row, d) { if (d >= from && d <= today + 1) { turns += row[0]; prompts += row[1]; autos += row[2]; if (d < lo) lo = d; if (d > hi) hi = d; } });
-        if (!turns) return;
-        a.turns = turns; a.prompts = prompts; a.autos = autos; idOf.set(a, 'a' + (k++)); list.push(a);
+        a.turns = turns; a.prompts = prompts; a.autos = autos; a.merged = null;
+        if (turns) live.push(a);
       });
-      var mains = new Map(); list.forEach(function (a) { if (!a.sub) mains.set(a.key, a); });
-      var out = { window: {}, groups: [], agents: [], links: [], human: [], auto: [] };
-      list.forEach(function (a) {
-        var parent = null;
-        if (a.sub) {
-          var owner = a.toolUseId && toolOwner.get(a.toolUseId);
-          parent = owner && idOf.has(owner) && owner !== a ? owner : mains.get(a.session) || null;
-        }
-        var main = a.sub ? mains.get(a.session) : a, name = baseName((main && main.cwd) || a.cwd) || dirName(a.proj);
-        if (!groups.has(a.proj)) groups.set(a.proj, name);
-        out.agents.push({ id: idOf.get(a), parent: parent ? idOf.get(parent) : null, group: a.proj, label: a.title || '', weight: a.turns });
-        if (a.sub) { if (parent) out.links.push({ a: idOf.get(parent), b: idOf.get(a), n: a.prompts + 1 }); }
-        else { if (a.prompts) out.human.push({ to: idOf.get(a), n: a.prompts }); if (a.autos) out.auto.push({ to: idOf.get(a), n: a.autos }); }
+      var byNative = new Map(); agents.forEach(function (a) { byNative.set(a.native, a); });
+      var mains = new Map(); agents.forEach(function (a) { if (a.tool === 'claude' && !a.sub) mains.set('claude:' + a.native, a); });
+      var nodes = [], out = { window: {}, groups: [], agents: [], links: [], human: [], auto: [], sources: [] };
+      var perTool = {}, acctSeen = {};
+      function tally(tool, acct) { perTool[tool] = (perTool[tool] || 0) + 1; if (acct >= 0) (acctSeen[tool] = acctSeen[tool] || new Set()).add(acct); }
+
+      // 1. threads the overlay knows about
+      var ov = opts.overlay, tnode = new Map();
+      if (ov && Array.isArray(ov.threads)) {
+        ov.threads.forEach(function (t) {
+          var files = (t.natives || []).map(function (id) { return byNative.get(String(id)) || byNative.get(String(id).toLowerCase()); }).filter(Boolean);
+          var turns = 0, tool = null, acct = -1;
+          files.forEach(function (f) { turns += f.turns; tool = tool || f.tool; if (f.acct >= 0) acct = f.acct; });
+          var w = turns || +t.weight || 0;
+          if (!w) return;
+          var node = { id: 'a' + nodes.length, parentRef: t.parent == null ? null : String(t.parent), groupName: String(t.group || 'No project'), label: String(t.title || ''), weight: w, human: +t.human || 0, auto: +t.auto || 0 };
+          nodes.push(node); tnode.set(String(t.id), node);
+          files.forEach(function (f) { f.merged = node; });
+          tally(tool || String(t.tool || 'other'), acct);
+        });
+        nodes.forEach(function (n) { var p = n.parentRef && tnode.get(n.parentRef); n.parent = p && p !== n ? p : null; });
+      }
+      // 2. every other session file
+      var fnode = new Map();
+      live.forEach(function (a) {
+        if (a.merged) return;
+        var node = { id: 'a' + nodes.length, parent: null, groupName: '', label: a.title || '', weight: a.turns, human: 0, auto: 0, file: a };
+        nodes.push(node); fnode.set(a, node); tally(a.tool, a.acct);
       });
-      var gid = new Map(), gi = 0;
-      groups.forEach(function (name, proj) { gid.set(proj, 'g' + (gi++)); out.groups.push({ id: gid.get(proj), name: name }); });
-      out.agents.forEach(function (x) { x.group = gid.get(x.group); });
+      function nodeOf(a) { return a ? (a.merged || fnode.get(a) || null) : null; }
+      fnode.forEach(function (node, a) {
+        var parent = null, main = a.sub ? mains.get(a.session) : null;
+        if (a.sub) { var owner = a.toolUseId && toolOwner.get(a.toolUseId); parent = nodeOf(owner && owner !== a ? owner : null) || nodeOf(main); }
+        else if (a.parentNative) parent = nodeOf(byNative.get(a.parentNative));
+        if (parent === node) parent = null;
+        node.parent = parent;
+        var home = a.sub ? main : a, name = baseName((home && home.cwd) || a.cwd) || (a.proj ? dirName(a.proj) : TOOLS[a.tool] + ' sessions');
+        node.groupName = parent && parent.groupName ? parent.groupName : name;
+        if (a.sub || a.spawned) { if (parent) out.links.push({ a: parent.id, b: node.id, n: a.prompts + 1 }); }
+        else { node.human = a.prompts; node.auto = a.autos; }
+      });
+      for (var pass = 0; pass < 4; pass++) fnode.forEach(function (node) { if (node.parent && node.parent.groupName) node.groupName = node.parent.groupName; });
+      if (ov && Array.isArray(ov.links)) ov.links.forEach(function (l) {
+        var p = tnode.get(String(l.a)), q = tnode.get(String(l.b)), n = +l.n || 0;
+        if (p && q && p !== q && n > 0) out.links.push({ a: p.id, b: q.id, n: n });
+      });
+      var gid = new Map();
+      nodes.forEach(function (n) {
+        if (!gid.has(n.groupName)) { gid.set(n.groupName, 'g' + gid.size); out.groups.push({ id: gid.get(n.groupName), name: n.groupName }); }
+        out.agents.push({ id: n.id, parent: n.parent ? n.parent.id : null, group: gid.get(n.groupName), label: n.label, weight: n.weight });
+        if (n.human) out.human.push({ to: n.id, n: n.human });
+        if (n.auto) out.auto.push({ to: n.id, n: n.auto });
+      });
+      Object.keys(perTool).sort().forEach(function (tool) { out.sources.push({ tool: TOOLS[tool] || 'Other', agents: perTool[tool], accounts: acctSeen[tool] ? acctSeen[tool].size : 0 }); });
       function label(d) { var dt = new Date(d * DAY + DAY / 2); return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][dt.getUTCMonth()] + ' ' + dt.getUTCDate(); }
-      if (list.length) {
-        var a0 = days > 0 ? from : lo, a1 = days > 0 ? today : hi;
+      if (nodes.length) {
+        var a0 = days > 0 ? from : (lo === Infinity ? today : lo), a1 = days > 0 ? today : (hi === -Infinity ? today : hi);
         out.window = { label: label(a0) + ' – ' + label(a1) + ', ' + new Date(a1 * DAY + DAY / 2).getUTCFullYear(), days: a1 - a0 + 1 };
       }
       return out;
@@ -558,5 +651,5 @@
     return { wants: wants, addFile: addFile, open: open, finish: finish };
   }
 
-  return { render: render, prepare: prepare, clean: clean, claudeReader: claudeReader, version: '0.1.0' };
+  return { render: render, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, version: '0.2.0' };
 });

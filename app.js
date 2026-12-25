@@ -5,6 +5,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var reader = null, fixed = null, current = null;
   var state = { days: 30, names: false, title: '', seed: 7 };
+  var folders = 0;
   var sampleMode = false;   // the made-up sample always shows its names; it never changes your own setting
   function showNames() { return sampleMode || state.names; }
   function ownData() {     // any real data starts with names hidden again
@@ -54,20 +55,22 @@
   }
 
   function readFolder(files) {
-    var r = Swarm.claudeReader(), wanted = [], i;
+    var r = reader || Swarm.sessionReader(), wanted = [], i;   // folders add up: one per tool or account
     for (i = 0; i < files.length; i++) {
       var rel = files[i].webkitRelativePath || files[i].name;
       if (r.wants(rel)) wanted.push([rel, files[i]]);
     }
-    if (!wanted.length) { status('No Claude Code session files were found in that folder. Choose the folder named "projects" inside ".claude".'); return; }
+    if (!wanted.length) { status('No session files were found in that folder. Open "Which folders?" for the folders to choose.'); return; }
     var bar = $('progress'); bar.hidden = false; bar.max = wanted.length; bar.value = 0;
     $('result').hidden = true;
     var k = 0;
     function next() {
       if (k >= wanted.length) {
         bar.hidden = true; reader = r; fixed = null; ownData();
-        status('Read ' + num(wanted.length) + ' files. Nothing left this computer.');
+        folders++; $('reset').hidden = false;
         draw();
+        var found = (r.finish({ days: state.days }).sources || []).map(function (x) { return x.tool + ' ' + num(x.agents); }).join(', ');
+        status('Read ' + num(wanted.length) + ' files' + (folders > 1 ? ' (' + folders + ' folders so far)' : '') + (found ? '. In this period: ' + found + ' agents' : '') + '. Add another folder for another tool or account. Nothing left this computer.');
         return;
       }
       var rel = wanted[k][0], file = wanted[k][1];
@@ -89,16 +92,19 @@
   $('file').addEventListener('change', function (e) {
     var f = e.target.files && e.target.files[0]; if (!f) return;
     f.text().then(function (t) {
-      try { fixed = JSON.parse(t); reader = null; ownData(); status('Opened that file.'); draw(); }
+      try { fixed = JSON.parse(t); reader = null; folders = 0; $('reset').hidden = true; ownData(); status('Opened that file.'); draw(); }
       catch (err) { status('That file is not valid JSON.'); }
     });
     e.target.value = '';
   });
   $('sample').addEventListener('click', function () {
-    fixed = self.SWARM_SAMPLE; reader = null; sampleMode = true; $('names').checked = true; $('names').disabled = true;
+    fixed = self.SWARM_SAMPLE; reader = null; folders = 0; $('reset').hidden = true; sampleMode = true; $('names').checked = true; $('names').disabled = true;
     status('Showing made-up sample data.'); draw();
   });
   if (location.hash === '#sample') $('sample').click();
+  $('reset').addEventListener('click', function () {
+    reader = null; fixed = null; current = null; folders = 0; $('reset').hidden = true; $('result').hidden = true; ownData(); status('Cleared. Add a folder to start again.');
+  });
   $('days').addEventListener('change', function (e) { state.days = +e.target.value; draw(); });
   $('names').addEventListener('change', function (e) { if (!sampleMode) { state.names = e.target.checked; draw(); } });
   $('title').addEventListener('input', function (e) { state.title = e.target.value.trim(); draw(); });

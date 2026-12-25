@@ -108,6 +108,111 @@ test('the saved counts hide names and ids unless names are asked for', () => {
   assert.equal(Swarm.render(Swarm.clean(raw, {}), {}).stats.a2a, 2);
 });
 
+const c = (type, payload) => JSON.stringify({ timestamp: T, type, payload });
+function manyTools() {
+  const r = fixture();
+  r.addFile('sessions/2026/12/20/rollout-2026-12-20T10-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee.jsonl', [
+    c('session_meta', { id: '0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee', cwd: '/home/alice/work/my-app', creator_account_id: 'acct-PRIVATE', base_instructions: 'SECRET-MARKER' }),
+    c('event_msg', { type: 'task_started' }),
+    c('response_item', { type: 'message', role: 'user', content: 'SECRET-MARKER codex prompt' }),
+    c('response_item', { type: 'function_call', name: 'shell', arguments: 'SECRET-MARKER' }),
+    c('response_item', { type: 'message', role: 'assistant', content: 'SECRET-MARKER answer' }),
+    c('world_state', { note: 'SECRET-MARKER' }),
+  ].join('\n'));
+  r.addFile('providers/antigravity/hashPRIVATE/antigravity-acp/brain/brain-1/.system_generated/logs/transcript.jsonl', [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-20T10:00:00Z', content: 'SECRET-MARKER ag prompt' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-20T10:00:05Z', content: 'SECRET-MARKER plan' }),
+    JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'ERROR', created_at: '2026-12-20T10:00:06Z' }),
+    JSON.stringify({ step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-20T10:00:07Z' }),
+  ].join('\n'));
+  return r;
+}
+
+test('reads Claude Code, Codex and Antigravity files into one picture', () => {
+  const d = manyTools().finish({ days: 30, now: NOW });
+  assert.deepEqual(d.sources, [{ tool: 'Antigravity', agents: 1, accounts: 1 }, { tool: 'Claude Code', agents: 2, accounts: 0 }, { tool: 'Codex', agents: 1, accounts: 1 }]);
+  const byWeight = d.agents.filter((a) => !a.parent).map((a) => a.weight).sort();
+  assert.deepEqual(byWeight, [2, 2, 2]);                          // Claude main, Codex (call + answer), Antigravity (two finished steps)
+  assert.equal(d.human.reduce((s, h) => s + h.n, 0), 3);          // one typed prompt in each tool
+  assert.equal(d.groups.filter((g) => g.name === 'my-app').length, 1);   // the same project in two tools is one group
+  const out = JSON.stringify(d);
+  assert.ok(!/SECRET-MARKER|PRIVATE|alice|0199aaaa|brain-1/.test(out));
+});
+
+test('the reader ignores copies and side files', () => {
+  const r = Swarm.sessionReader();
+  assert.ok(r.wants('sessions/2026/12/20/rollout-2026-12-20T10-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee.jsonl'));
+  assert.ok(r.wants('providers/antigravity/h/antigravity-acp/brain/b/.system_generated/logs/transcript.jsonl'));
+  assert.ok(!r.wants('providers/antigravity/h/antigravity-acp/brain/b/.system_generated/logs/transcript_full.jsonl'));
+  assert.ok(!r.wants('providers/antigravity/h/antigravity-acp/brain/b/.system_generated/logs/chunks/transcript/00000000.jsonl'));
+  assert.ok(!r.wants('.claude/history.jsonl'));
+});
+
+test('adding the same folder twice counts each file once', () => {
+  const r = manyTools();
+  r.addFile('projects/-home-alice-work-my-app/s1.jsonl', u({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'again' }] } }));
+  r.open('other-copy/-home-alice-work-my-app/s1.jsonl').line(u({ type: 'assistant', message: { role: 'assistant', content: [] } }));
+  assert.equal(r.finish({ days: 30, now: NOW }).agents.find((a) => a.label === 'Fix the login page').weight, 2);
+});
+
+test('an orchestrator overlay links sessions and replaces their prompt counts', () => {
+  const overlay = {
+    threads: [
+      { id: 'T-main-PRIVATE', parent: null, group: 'Shop', title: 'Lead thread', natives: ['s1'], human: 5, auto: 1 },
+      { id: 'T-codex-PRIVATE', parent: 'T-main-PRIVATE', group: 'Shop', title: 'Codex helper', natives: ['0199AAAA-bbbb-7ccc-8ddd-eeeeeeeeeeee'], human: 0 },
+      { id: 'T-nofile', parent: 'T-main-PRIVATE', group: 'Shop', title: 'No file left', natives: ['gone'], weight: 7 },
+      { id: 'T-idle', parent: null, group: 'Shop', title: 'Nothing happened', natives: [] },
+    ],
+    links: [{ a: 'T-main-PRIVATE', b: 'T-codex-PRIVATE', n: 4 }, { a: 'T-main-PRIVATE', b: 'T-nofile', n: 2 }],
+  };
+  const d = manyTools().finish({ days: 30, now: NOW, overlay });
+  const by = (label) => d.agents.find((a) => a.label === label);
+  const lead = by('Lead thread'), codex = by('Codex helper'), nofile = by('No file left'), sub = by('Look at the form');
+  assert.equal(d.agents.length, 5);                                // lead, codex, no-file, the Claude subagent, the Antigravity session
+  assert.ok(!by('Nothing happened') && !by('Fix the login page'));  // the overlay thread stands in for its session file
+  assert.equal(lead.weight, 2); assert.equal(codex.weight, 2); assert.equal(nofile.weight, 7);
+  assert.equal(codex.parent, lead.id); assert.equal(sub.parent, lead.id);
+  assert.equal(d.human.find((h) => h.to === lead.id).n, 5);         // the overlay's count, not the file's
+  assert.ok(!d.human.some((h) => h.to === codex.id));
+  assert.equal(d.links.reduce((s, l) => s + l.n, 0), 4 + 2 + 2);
+  assert.equal(d.groups.find((g) => g.id === lead.group).name, 'Shop');
+  assert.ok(!JSON.stringify(d).includes('PRIVATE'));
+});
+
+test('--t3 finds every account folder named in T3 Code settings', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const os = await import('node:os'); const path = await import('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-test-'));
+  const put = (rel, text) => { const f = path.join(tmp, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  const now = new Date().toISOString();
+  const session = (acct) => [
+    JSON.stringify({ type: 'session-owner', accountUuid: acct, sessionId: 'x' }),
+    JSON.stringify({ type: 'user', timestamp: now, cwd: '/work/app', message: { role: 'user', content: 'hi' } }),
+    JSON.stringify({ type: 'assistant', timestamp: now, cwd: '/work/app', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }),
+  ].join('\n');
+  put('.claude/projects/-work-app/11111111-1111-4111-8111-111111111111.jsonl', session('acct-one'));
+  put('claude-work/projects/-work-app/22222222-2222-4222-8222-222222222222.jsonl', session('acct-two'));
+  put('codex-second/sessions/2026/12/24/rollout-2026-12-24T00-00-00-33333333-3333-4333-8333-333333333333.jsonl', [
+    JSON.stringify({ timestamp: now, type: 'session_meta', payload: { id: '33333333-3333-4333-8333-333333333333', cwd: '/work/app', creator_account_id: 'cx' } }),
+    JSON.stringify({ timestamp: now, type: 'event_msg', payload: { type: 'task_started' } }),
+    JSON.stringify({ timestamp: now, type: 'response_item', payload: { type: 'message', role: 'assistant' } }),
+  ].join('\n'));
+  put('.t3/userdata/providers/antigravity/h1/antigravity-acp/brain/b1/.system_generated/logs/transcript.jsonl',
+    JSON.stringify({ step_index: 0, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: now }));
+  put('.t3/userdata/settings.json', JSON.stringify({ providerInstances: {
+    work: { driver: 'claudeAgent', config: { homePath: '~/claude-work' } },
+    second: { driver: 'codex', config: { homePath: '', shadowHomePath: '$HOME/codex-second' } } } }));
+  const out = path.join(tmp, 'g.svg'), counts = path.join(tmp, 'counts.json');
+  const env = Object.assign({}, process.env, { HOME: tmp, USERPROFILE: tmp }); delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
+  const r = spawnSync(process.execPath, [new URL('../cli.mjs', import.meta.url).pathname, '--t3', '--days', '3', '--out', out, '--json', counts], { env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const d = JSON.parse(fs.readFileSync(counts, 'utf8'));
+  assert.deepEqual(d.sources, [{ tool: 'Antigravity', agents: 1, accounts: 1 }, { tool: 'Claude Code', agents: 2, accounts: 2 }, { tool: 'Codex', agents: 1, accounts: 1 }]);
+  assert.equal(d.agents.length, 4);
+  assert.ok(!JSON.stringify(d).includes('acct-'));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test('no code path can send data anywhere', () => {
   const banned = ['fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'RTCPeerConnection',
     'window.open', 'location.assign', 'location.replace', 'location.href', 'postMessage', 'https://', 'document.write', 'eval('];

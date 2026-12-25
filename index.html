@@ -34,21 +34,31 @@
   <section class="step" aria-label="Choose your data">
     <h2>1. Choose your data</h2>
     <div class="choices">
-      <label class="btn primary" for="folder">Choose your Claude Code folder</label>
+      <label class="btn primary" for="folder">Add a sessions folder</label>
       <input id="folder" type="file" webkitdirectory multiple hidden>
       <label class="btn" for="file">Open a data file</label>
       <input id="file" type="file" accept=".json,application/json" hidden>
       <button class="btn" id="sample" type="button">Try the sample</button>
+      <button class="btn" id="reset" type="button" hidden>Start over</button>
     </div>
+    <p class="note">It reads Claude Code, Codex and Antigravity sessions. Add one folder per tool and per account; they add up into one picture.</p>
     <details>
-      <summary>Where is the Claude Code folder?</summary>
-      <p>Claude Code keeps its sessions in a hidden folder called <code>.claude/projects</code> in your home folder. Choose that <code>projects</code> folder.</p>
+      <summary>Which folders?</summary>
+      <p>They are hidden folders in your home folder. Add each one you have:</p>
       <ul>
-        <li><strong>Mac:</strong> in the file window press <kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, type <code>~/.claude/projects</code> and press Return.</li>
-        <li><strong>Windows:</strong> paste <code>%USERPROFILE%\.claude\projects</code> into the address bar of the file window.</li>
-        <li><strong>Linux:</strong> press <kbd>Ctrl</kbd> <kbd>H</kbd> to show hidden folders, then open <code>.claude/projects</code>.</li>
+        <li><strong>Claude Code:</strong> <code>~/.claude/projects</code></li>
+        <li><strong>Codex:</strong> <code>~/.codex/sessions</code></li>
+        <li><strong>Antigravity run by T3 Code:</strong> <code>~/.t3/userdata/providers</code></li>
+        <li><strong>More accounts:</strong> if an account has its own home (a <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code>, or a home path set for it in T3 Code's provider settings), add the <code>projects</code> or <code>sessions</code> folder inside that home as well.</li>
       </ul>
-      <p>Your browser will ask whether to let this page read the folder. Reading a large folder can take a minute or two.</p>
+      <p>To reach a hidden folder: on a <strong>Mac</strong> press <kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>G</kbd> in the file window and type the path; on <strong>Windows</strong> paste it into the address bar with <code>%USERPROFILE%</code> in place of <code>~</code>; on <strong>Linux</strong> press <kbd>Ctrl</kbd> <kbd>H</kbd>.</p>
+      <p>Your browser will ask whether to let this page read each folder. A large folder can take a minute or two.</p>
+    </details>
+    <details>
+      <summary>Using T3 Code?</summary>
+      <p>T3 Code starts many agents as separate sessions, and only its own records say which agent started which. This page cannot read those records, so here those agents appear as unconnected threads. For the complete picture, run this once on your computer, then use "Open a data file" with the file it writes:</p>
+      <p><code>node cli.mjs --t3 --json counts.json</code></p>
+      <p>The command finds every account's folder from T3 Code's settings, reads all of them, and adds who started whom. The <a href="https://github.com/BaiqnBaiqn/agent-swarm-graph#t3-code" rel="noopener">README</a> has the details.</p>
     </details>
     <p id="status" role="status" aria-live="polite"></p>
     <progress id="progress" max="1" value="0" hidden></progress>
@@ -84,7 +94,7 @@
   <section class="step" aria-label="How it counts">
     <h2>How it counts</h2>
     <ul>
-      <li><strong>Agent:</strong> one session, or one subagent a session started, that did any work in the period. Its circle grows with the number of turns it took.</li>
+      <li><strong>Agent:</strong> one session, or one subagent a session started, that did any work in the period, in any folder you added. Its circle grows with the number of turns it took.</li>
       <li><strong>Grey line:</strong> messages between two agents. A subagent's task and its result are two messages.</li>
       <li><strong>Green line:</strong> prompts typed into a session. Prompts sent by another program through the SDK look the same in the files and are counted here too.</li>
       <li><strong>Tan line:</strong> notifications from background tasks.</li>
