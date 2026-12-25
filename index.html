@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- This policy is the privacy guarantee: the browser refuses every network request from this page
-     (connect-src 'none'), every remote image, form post and outside script. Only files in this folder load. -->
+<!-- This policy tells the browser to refuse background requests from this page (fetch, XHR, WebSocket,
+     beacons), remote images, form posts and scripts from anywhere but this folder. It cannot stop a page
+     from navigating away, so the page's own code is also kept free of navigation and network calls, and
+     a test checks that. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Agent swarm graph: a picture of your AI agents' work</title>
@@ -22,9 +24,9 @@
     <h2>Your files stay on your computer</h2>
     <ul>
       <li><strong>Nothing is uploaded.</strong> There is no server behind this page. Your browser reads the files and draws the picture.</li>
-      <li><strong>The page cannot phone home.</strong> Its security policy blocks every network request, so it has no way to send data anywhere. You can turn off Wi-Fi after it loads and it still works.</li>
-      <li><strong>Only counts are kept.</strong> It counts messages and reads session titles and folder names. It never keeps what you or the agents wrote.</li>
-      <li><strong>Names are hidden unless you turn them on.</strong> Until then the picture shows only shapes, colours and counts.</li>
+      <li><strong>The page does not phone home.</strong> Its security policy makes the browser block background requests, remote images and form posts, and its code contains no network calls. You can turn off Wi-Fi after it loads and it still works.</li>
+      <li><strong>Counts, plus a few names.</strong> It counts turns and messages. It also reads session titles, the short description of each subagent's task and the last part of each project folder's name. It keeps no message bodies and no tool output.</li>
+      <li><strong>Names are hidden unless you turn them on.</strong> Until then the picture and the downloads show only shapes, colours and counts. A session title can repeat the first words of a prompt, so read every label before posting with names on.</li>
       <li><strong>Open source.</strong> <a href="https://github.com/BaiqnBaiqn/agent-swarm-graph" rel="noopener">Read the code</a>, or run it from the command line instead.</li>
     </ul>
   </section>

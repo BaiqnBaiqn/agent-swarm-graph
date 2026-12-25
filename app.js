@@ -5,6 +5,11 @@
   var $ = function (id) { return document.getElementById(id); };
   var reader = null, fixed = null, current = null;
   var state = { days: 30, names: false, title: '', seed: 7 };
+  var sampleMode = false;   // the made-up sample always shows its names; it never changes your own setting
+  function showNames() { return sampleMode || state.names; }
+  function ownData() {     // any real data starts with names hidden again
+    sampleMode = false; state.names = false; $('names').checked = false; $('names').disabled = false;
+  }
 
   function status(text) { $('status').textContent = text || ''; }
   function num(n) { return Math.round(n).toLocaleString('en-US'); }
@@ -19,13 +24,13 @@
       status('No agent activity found in that period. Try a longer period, or check that you chose the "projects" folder.');
       return;
     }
-    var res = Swarm.render(data, { anonymize: !state.names, title: state.title || undefined, seed: state.seed });
+    var res = Swarm.render(data, { anonymize: !showNames(), title: state.title || undefined, seed: state.seed });
     // The drawing is built from escaped text; parse it as an inert SVG document, never as HTML.
     var doc = new DOMParser().parseFromString(res.svg, 'image/svg+xml');
     $('graph').replaceChildren(document.importNode(doc.documentElement, true));
     current = { svg: res.svg, width: res.width, height: res.height, data: data };
     $('result').hidden = false;
-    $('namewarn').hidden = !state.names;
+    $('namewarn').hidden = sampleMode || !state.names;
     $('days').disabled = !reader;
     var s = res.stats;
     $('numbers').textContent = num(s.agents) + ' agents (' + num(s.threads) + ' threads, ' + num(s.subagents) + ' subagents), ' +
@@ -60,7 +65,7 @@
     var k = 0;
     function next() {
       if (k >= wanted.length) {
-        bar.hidden = true; reader = r; fixed = null;
+        bar.hidden = true; reader = r; fixed = null; ownData();
         status('Read ' + num(wanted.length) + ' files. Nothing left this computer.');
         draw();
         return;
@@ -84,29 +89,25 @@
   $('file').addEventListener('change', function (e) {
     var f = e.target.files && e.target.files[0]; if (!f) return;
     f.text().then(function (t) {
-      try { fixed = JSON.parse(t); reader = null; status('Opened ' + f.name + '.'); draw(); }
+      try { fixed = JSON.parse(t); reader = null; ownData(); status('Opened that file.'); draw(); }
       catch (err) { status('That file is not valid JSON.'); }
     });
     e.target.value = '';
   });
   $('sample').addEventListener('click', function () {
-    fixed = self.SWARM_SAMPLE; reader = null; state.names = true; $('names').checked = true;
+    fixed = self.SWARM_SAMPLE; reader = null; sampleMode = true; $('names').checked = true; $('names').disabled = true;
     status('Showing made-up sample data.'); draw();
   });
   if (location.hash === '#sample') $('sample').click();
   $('days').addEventListener('change', function (e) { state.days = +e.target.value; draw(); });
-  $('names').addEventListener('change', function (e) { state.names = e.target.checked; draw(); });
+  $('names').addEventListener('change', function (e) { if (!sampleMode) { state.names = e.target.checked; draw(); } });
   $('title').addEventListener('input', function (e) { state.title = e.target.value.trim(); draw(); });
   $('shuffle').addEventListener('click', function () { state.seed = (state.seed * 31 + 17) % 100003; draw(); });
 
   $('svg').addEventListener('click', function () { if (current) save(new Blob([current.svg], { type: 'image/svg+xml' }), 'agent-swarm-graph.svg'); });
   $('json').addEventListener('click', function () {
     if (!current) return;
-    var d = JSON.parse(JSON.stringify(current.data));
-    if (!state.names) {
-      (d.groups || []).forEach(function (g, i) { g.name = 'Project ' + (i + 1); });
-      (d.agents || []).forEach(function (a) { a.label = ''; });
-    }
+    var d = Swarm.clean(current.data, { names: showNames() });
     save(new Blob([JSON.stringify(d)], { type: 'application/json' }), 'agent-swarm-graph.json');
   });
   $('png').addEventListener('click', function () {

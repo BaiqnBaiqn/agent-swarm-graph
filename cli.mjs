@@ -20,9 +20,9 @@ if (flag('help') || args.length === 0) {
 
   --days N          look back N days (default 30; 0 = everything)   [--claude only]
   --out FILE        write FILE (.svg or .html; default graph.svg)
-  --names           show project names and thread titles (off by default)
+  --names           show project names and thread titles (hidden by default, for every source)
   --title TEXT      headline;  --subtitle TEXT
-  --json FILE       also save the extracted counts (no message text) as JSON
+  --json FILE       also save the counts as JSON (names hidden unless --names)
 `);
   process.exit(0);
 }
@@ -52,8 +52,10 @@ else if (flag('claude')) {
   data = reader.finish({ days: Number(opt('days', 30)) });
 } else { console.error('Give --claude, --data or --sample. See --help.'); process.exit(2); }
 
-if (opt('json')) fs.writeFileSync(opt('json'), JSON.stringify(data));
-const res = Swarm.render(data, { anonymize: flag('claude') && !flag('names'), title: opt('title'), subtitle: opt('subtitle') });
+// Names stay hidden unless --names is given, in the picture and in the saved counts alike.
+const names = flag('names') || flag('sample');
+if (opt('json')) fs.writeFileSync(opt('json'), JSON.stringify(Swarm.clean(data, { names })));
+const res = Swarm.render(data, { anonymize: !names, title: opt('title'), subtitle: opt('subtitle') });
 const out = opt('out', 'graph.svg');
 fs.writeFileSync(out, out.endsWith('.html')
   ? '<!doctype html><html><head><meta charset="utf-8"><title>Agent swarm graph</title></head><body style="margin:0;background:#fff">' + res.svg + '</body></html>'

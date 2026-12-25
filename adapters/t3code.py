@@ -50,14 +50,17 @@ for parent, child, status in q("select thread_id, child_thread_id, status from o
     if status == "completed" and parent in active and child in active:
         links[tuple(sorted((parent, child)))] += 1
 
+# short ids: the database's own ids are not needed outside it
+tid = {t: "t%d" % i for i, t in enumerate(sorted(active))}
 used = sorted({t["project"] for t in active.values()})
+gid = {g: "p%d" % i for i, g in enumerate(used)}
 out = dict(
     window=dict(label=label, days=a.days),
-    groups=[dict(id=g, name=projects.get(g, "No project")) for g in used],
-    agents=[dict(id=t["id"], parent=t["parent"] if t["parent"] in active else None, group=t["project"],
+    groups=[dict(id=gid[g], name=projects.get(g, "No project")) for g in used],
+    agents=[dict(id=tid[t["id"]], parent=tid[t["parent"]] if t["parent"] in active else None, group=gid[t["project"]],
                  label=t["title"], weight=max(1, items.get(t["id"], t["runs"]))) for t in active.values()],
-    links=[dict(a=k[0], b=k[1], n=n) for k, n in links.items()],
-    human=[dict(to=k, n=n) for k, n in human.items()],
-    auto=[dict(to=k, n=n) for k, n in auto.items()],
+    links=[dict(a=tid[k[0]], b=tid[k[1]], n=n) for k, n in links.items()],
+    human=[dict(to=tid[k], n=n) for k, n in human.items()],
+    auto=[dict(to=tid[k], n=n) for k, n in auto.items()],
 )
 json.dump(out, sys.stdout)

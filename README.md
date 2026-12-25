@@ -27,9 +27,9 @@ The web page and the command line run the same file, `swarm.js`.
 The web page exists only to make this easier to use. It gives the author nothing: no account, no upload, no analytics.
 
 - **Nothing is uploaded.** The page is static files. Your browser reads your sessions and draws the picture on your own computer.
-- **The page cannot send data.** Its Content-Security-Policy is `default-src 'none'; connect-src 'none'`, so the browser itself refuses every network request, remote image and form post from the page. The code contains no network calls, and a test fails if one is added (`test/test.mjs`, "no code path can send data anywhere").
-- **Only counts are kept.** The reader counts turns and messages, and keeps session titles and the last part of each project folder's name. It never stores message text, tool input or output, or full paths. A test feeds it a marker secret and checks the marker is gone from the result.
-- **Names are hidden by default.** Projects are drawn as "Project 1", "Project 2", and threads get no labels, until you turn names on. With names on, read every label before you post the picture.
+- **The page does not send data.** Its Content-Security-Policy is `default-src 'none'; connect-src 'none'`, so the browser blocks background requests (fetch, XHR, WebSocket, beacons), remote images, form posts and scripts from outside the folder. A policy like this cannot stop a page from navigating to another address, so the second half of the guarantee is the code itself: it contains no network calls and no navigation, and a test fails if either is added (`test/test.mjs`, "no code path can send data anywhere").
+- **Counts, plus a few names.** The reader counts turns and messages. It also keeps session titles, the short description of each subagent's task, and the last part of each project folder's name (a home folder becomes "Home"). It does not keep message bodies, tool output, full paths, or session and tool ids. A test feeds it a marker secret and checks the marker is gone from the result.
+- **Names are hidden by default, everywhere.** On the page and on the command line, for every source, projects are drawn as "Project 1", "Project 2" and threads get no labels until you turn names on (`--names`). The saved counts file follows the same setting and has its ids renumbered. A session title can repeat the first words of a prompt, so with names on, read every label before you post the picture.
 - **You can check all of this.** Turn off your network after the page loads and it still works, or skip the page and use the command line.
 
 ## How it counts
@@ -71,7 +71,7 @@ Anything that can produce this JSON can be drawn with `node cli.mjs --data file.
 
 ```
 python3 adapters/t3code.py --days 30 > mine.local.json
-node cli.mjs --data mine.local.json --out graph.svg
+node cli.mjs --data mine.local.json --out graph.svg --names
 ```
 
 ## Develop

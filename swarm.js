@@ -125,6 +125,26 @@
     };
   }
 
+  /* A copy that is safe to save or share: known fields only, ids renumbered,
+   * and (unless names are asked for) project names replaced and labels blanked. */
+  function clean(data, opts) {
+    opts = opts || {};
+    var m = prepare(data, { anonymize: !opts.names, maxGroups: 1e9 });
+    var gid = new Map(), aid = new Map();
+    m.groups.forEach(function (g, k) { gid.set(g, 'g' + k); });
+    m.agents.forEach(function (a, k) { aid.set(a, 'a' + k); });
+    var byId = new Map(); m.agents.forEach(function (a) { byId.set(a.id, a); });
+    var w = data.window || {};
+    return {
+      window: { label: String(w.label || '').slice(0, 60), days: +w.days || 0 },
+      groups: m.groups.map(function (g) { return { id: gid.get(g), name: g.name }; }),
+      agents: m.agents.map(function (a) { return { id: aid.get(a), parent: a.parent ? aid.get(byId.get(a.parent)) : null, group: gid.get(a.g), label: a.label, weight: a.weight }; }),
+      links: m.links.map(function (l) { return { a: aid.get(l.a), b: aid.get(l.b), n: l.n }; }),
+      human: m.agents.filter(function (a) { return a.human; }).map(function (a) { return { to: aid.get(a), n: a.human }; }),
+      auto: m.agents.filter(function (a) { return a.auto; }).map(function (a) { return { to: aid.get(a), n: a.auto }; })
+    };
+  }
+
   /* ---------- 2. layout: sizes, then an open web of hubs with clouds of subagents ---------- */
   function sizes(model, area) {
     var n = model.agents.length, rmin = 2, rmax = 60;
@@ -421,7 +441,8 @@
   /* ---------- 4. reader for Claude Code session files ----------
    * Layout on disk:  <project>/<session>.jsonl
    *                  <project>/<session>/subagents/agent-<id>.jsonl  (+ .meta.json)
-   * Keeps counts, times, the project folder's last name and session titles. Never keeps message text.
+   * Keeps counts, days, the last part of each project folder's name, session titles and the short
+   * description of each subagent's task. Never keeps the body of a message or any tool output.
    */
   function claudeReader() {
     var agents = new Map(), toolOwner = new Map(), metas = new Map(), DAY = 86400000;
@@ -492,7 +513,13 @@
       var a = agentFor(rel);
       return { line: function (t) { if (a) line(a, t); } };
     }
-    function baseName(p) { var parts = String(p).split(/[\\\/]/).filter(Boolean); return parts.length ? parts[parts.length - 1] : ''; }
+    // last part of the folder path; a home folder is named after the account, so call it Home
+    function baseName(p) {
+      p = String(p);
+      if (/^(\/Users|\/home)\/[^\/]+\/?$/.test(p) || /^[A-Za-z]:[\\\/]Users[\\\/][^\\\/]+[\\\/]?$/.test(p) || p === '/root') return 'Home';
+      var parts = p.split(/[\\\/]/).filter(Boolean); return parts.length ? parts[parts.length - 1] : '';
+    }
+    function dirName(d) { return /^-(Users|home)-[^-]+$/.test(d) || /^[A-Za-z]--Users-[^-]+$/.test(d) ? 'Home' : (d.replace(/^-+/, '').split('-').pop() || 'project'); }
     function finish(opts) {
       opts = opts || {};
       var now = opts.now || Date.now(), days = opts.days == null ? 30 : +opts.days;
@@ -512,7 +539,7 @@
           var owner = a.toolUseId && toolOwner.get(a.toolUseId);
           parent = owner && idOf.has(owner) && owner !== a ? owner : mains.get(a.session) || null;
         }
-        var main = a.sub ? mains.get(a.session) : a, name = baseName((main && main.cwd) || a.cwd) || a.proj.replace(/^-+/, '').split('-').pop() || 'project';
+        var main = a.sub ? mains.get(a.session) : a, name = baseName((main && main.cwd) || a.cwd) || dirName(a.proj);
         if (!groups.has(a.proj)) groups.set(a.proj, name);
         out.agents.push({ id: idOf.get(a), parent: parent ? idOf.get(parent) : null, group: a.proj, label: a.title || '', weight: a.turns });
         if (a.sub) { if (parent) out.links.push({ a: idOf.get(parent), b: idOf.get(a), n: a.prompts + 1 }); }
@@ -531,5 +558,5 @@
     return { wants: wants, addFile: addFile, open: open, finish: finish };
   }
 
-  return { render: render, prepare: prepare, claudeReader: claudeReader, version: '0.1.0' };
+  return { render: render, prepare: prepare, clean: clean, claudeReader: claudeReader, version: '0.1.0' };
 });

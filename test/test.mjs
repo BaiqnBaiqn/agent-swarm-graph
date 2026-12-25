@@ -85,16 +85,47 @@ test('the reader only asks for session files', () => {
   assert.ok(!r.wants('projects/p/memory/MEMORY.md'));
 });
 
+test('a home folder is not named after the account', () => {
+  const r = Swarm.claudeReader();
+  r.addFile('projects/-Users-alice/s9.jsonl', [
+    JSON.stringify({ type: 'user', timestamp: T, cwd: '/Users/alice', message: { role: 'user', content: 'hi' } }),
+    JSON.stringify({ type: 'assistant', timestamp: T, cwd: '/Users/alice', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }),
+  ].join('\n'));
+  const d = r.finish({ days: 30, now: NOW });
+  assert.equal(d.groups[0].name, 'Home');
+  assert.ok(!JSON.stringify(d).includes('alice'));
+});
+
+test('the saved counts hide names and ids unless names are asked for', () => {
+  const raw = { window: { label: 'x', days: 3, extra: 'PRIVATE' }, groups: [{ id: 'proj-uuid-PRIVATE', name: 'Secret Client' }],
+    agents: [{ id: 'thread-uuid-PRIVATE', group: 'proj-uuid-PRIVATE', label: 'Secret title', weight: 9, note: 'PRIVATE' },
+             { id: 'sub-PRIVATE', parent: 'thread-uuid-PRIVATE', group: 'proj-uuid-PRIVATE', label: 'Secret task', weight: 2 }],
+    links: [{ a: 'thread-uuid-PRIVATE', b: 'sub-PRIVATE', n: 2 }], human: [{ to: 'thread-uuid-PRIVATE', n: 4 }] };
+  const hidden = JSON.stringify(Swarm.clean(raw, {}));
+  assert.ok(!/PRIVATE|Secret/.test(hidden));
+  const shown = Swarm.clean(raw, { names: true });
+  assert.equal(shown.groups[0].name, 'Secret Client'); assert.ok(!JSON.stringify(shown).includes('PRIVATE'));
+  assert.equal(Swarm.render(Swarm.clean(raw, {}), {}).stats.a2a, 2);
+});
+
 test('no code path can send data anywhere', () => {
-  for (const f of ['swarm.js', 'app.js']) {
+  const banned = ['fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'RTCPeerConnection',
+    'window.open', 'location.assign', 'location.replace', 'location.href', 'postMessage', 'https://', 'document.write', 'eval('];
+  for (const f of ['swarm.js', 'app.js', 'sample/sample.js']) {
     const src = read(f);
-    for (const api of ['fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'http://', 'https://'])
-      if (!(api === 'http://' && src.includes('http://www.w3.org/2000/svg') && src.split('http://').length === 2))
-        assert.ok(!src.includes(api), f + ' contains ' + api);
+    for (const api of banned) assert.ok(!src.includes(api), f + ' contains ' + api);
+    assert.ok(!/location\s*=[^=]/.test(src), f + ' assigns location');
+    assert.ok(src.split('http://').length <= 2 && (!src.includes('http://') || src.includes('http://www.w3.org/2000/svg')), f + ' has a web address');
   }
+  // the only places an address is set: the local blob used for the PNG, and the local blob used for a download
+  const app = read('app.js');
+  assert.equal((app.match(/\.src\s*=/g) || []).length, 1);
+  assert.equal((app.match(/\.href\s*=/g) || []).length, 1);
+  assert.ok(app.includes('img.src = url') && app.includes('a.href = url'));
   const html = read('index.html');
   assert.match(html, /Content-Security-Policy[^>]*default-src 'none'/);
   assert.match(html, /connect-src 'none'/);
+  assert.ok(!/http-equiv="refresh"/i.test(html));
   assert.ok(!/<script(?![^>]*\ssrc="(swarm|app|sample\/sample)\.js")/.test(html), 'only local script files');
   assert.ok(!/\son[a-z]+=|style="/.test(html), 'no inline handlers or styles');
 });
