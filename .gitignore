@@ -1,0 +1,5 @@
+node_modules/
+graph.svg
+graph.html
+*.local.json
+.DS_Store

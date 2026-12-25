@@ -1,0 +1,124 @@
+/* Page logic. Reads the files you choose in this browser tab and draws the graph.
+ * It makes no network requests; the page's security policy would block them anyway. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var reader = null, fixed = null, current = null;
+  var state = { days: 30, names: false, title: '', seed: 7 };
+
+  function status(text) { $('status').textContent = text || ''; }
+  function num(n) { return Math.round(n).toLocaleString('en-US'); }
+
+  function dataNow() { return reader ? reader.finish({ days: state.days }) : fixed; }
+
+  function draw() {
+    var data = dataNow();
+    if (!data) return;
+    if (!data.agents || !data.agents.length) {
+      $('result').hidden = true;
+      status('No agent activity found in that period. Try a longer period, or check that you chose the "projects" folder.');
+      return;
+    }
+    var res = Swarm.render(data, { anonymize: !state.names, title: state.title || undefined, seed: state.seed });
+    // The drawing is built from escaped text; parse it as an inert SVG document, never as HTML.
+    var doc = new DOMParser().parseFromString(res.svg, 'image/svg+xml');
+    $('graph').replaceChildren(document.importNode(doc.documentElement, true));
+    current = { svg: res.svg, width: res.width, height: res.height, data: data };
+    $('result').hidden = false;
+    $('namewarn').hidden = !state.names;
+    $('days').disabled = !reader;
+    var s = res.stats;
+    $('numbers').textContent = num(s.agents) + ' agents (' + num(s.threads) + ' threads, ' + num(s.subagents) + ' subagents), ' +
+      num(s.a2a) + ' messages between agents, ' + num(s.human) + ' prompts typed.';
+  }
+
+  /* read one file as lines without holding the whole file in memory */
+  function readLines(file, sink) {
+    var decoder = new TextDecoder(), rd = file.stream().getReader(), buf = '';
+    function pump() {
+      return rd.read().then(function (r) {
+        if (r.done) { buf += decoder.decode(); if (buf) sink.line(buf); return; }
+        buf += decoder.decode(r.value, { stream: true });
+        var start = 0, nl;
+        while ((nl = buf.indexOf('\n', start)) >= 0) { sink.line(buf.slice(start, nl)); start = nl + 1; }
+        buf = buf.slice(start);
+        return pump();
+      });
+    }
+    return pump();
+  }
+
+  function readFolder(files) {
+    var r = Swarm.claudeReader(), wanted = [], i;
+    for (i = 0; i < files.length; i++) {
+      var rel = files[i].webkitRelativePath || files[i].name;
+      if (r.wants(rel)) wanted.push([rel, files[i]]);
+    }
+    if (!wanted.length) { status('No Claude Code session files were found in that folder. Choose the folder named "projects" inside ".claude".'); return; }
+    var bar = $('progress'); bar.hidden = false; bar.max = wanted.length; bar.value = 0;
+    $('result').hidden = true;
+    var k = 0;
+    function next() {
+      if (k >= wanted.length) {
+        bar.hidden = true; reader = r; fixed = null;
+        status('Read ' + num(wanted.length) + ' files. Nothing left this computer.');
+        draw();
+        return;
+      }
+      var rel = wanted[k][0], file = wanted[k][1];
+      k++; bar.value = k;
+      if (k % 5 === 0 || k === 1) status('Reading file ' + num(k) + ' of ' + num(wanted.length) + '…');
+      var job = /\.json$/.test(rel) ? file.text().then(function (t) { r.addFile(rel, t); }) : readLines(file, r.open(rel));
+      return job.then(next, function () { return next(); });
+    }
+    next();
+  }
+
+  function save(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+
+  $('folder').addEventListener('change', function (e) { if (e.target.files && e.target.files.length) readFolder(e.target.files); e.target.value = ''; });
+  $('file').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0]; if (!f) return;
+    f.text().then(function (t) {
+      try { fixed = JSON.parse(t); reader = null; status('Opened ' + f.name + '.'); draw(); }
+      catch (err) { status('That file is not valid JSON.'); }
+    });
+    e.target.value = '';
+  });
+  $('sample').addEventListener('click', function () {
+    fixed = self.SWARM_SAMPLE; reader = null; state.names = true; $('names').checked = true;
+    status('Showing made-up sample data.'); draw();
+  });
+  if (location.hash === '#sample') $('sample').click();
+  $('days').addEventListener('change', function (e) { state.days = +e.target.value; draw(); });
+  $('names').addEventListener('change', function (e) { state.names = e.target.checked; draw(); });
+  $('title').addEventListener('input', function (e) { state.title = e.target.value.trim(); draw(); });
+  $('shuffle').addEventListener('click', function () { state.seed = (state.seed * 31 + 17) % 100003; draw(); });
+
+  $('svg').addEventListener('click', function () { if (current) save(new Blob([current.svg], { type: 'image/svg+xml' }), 'agent-swarm-graph.svg'); });
+  $('json').addEventListener('click', function () {
+    if (!current) return;
+    var d = JSON.parse(JSON.stringify(current.data));
+    if (!state.names) {
+      (d.groups || []).forEach(function (g, i) { g.name = 'Project ' + (i + 1); });
+      (d.agents || []).forEach(function (a) { a.label = ''; });
+    }
+    save(new Blob([JSON.stringify(d)], { type: 'application/json' }), 'agent-swarm-graph.json');
+  });
+  $('png').addEventListener('click', function () {
+    if (!current) return;
+    var url = URL.createObjectURL(new Blob([current.svg], { type: 'image/svg+xml' })), img = new Image();
+    img.onload = function () {
+      var c = document.createElement('canvas'); c.width = current.width * 2; c.height = current.height * 2;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(function (b) { if (b) save(b, 'agent-swarm-graph.png'); }, 'image/png');
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); status('This browser could not make a PNG. Download the SVG instead.'); };
+    img.src = url;
+  });
+})();

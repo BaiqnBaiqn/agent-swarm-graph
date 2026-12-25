@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- This policy is the privacy guarantee: the browser refuses every network request from this page
+     (connect-src 'none'), every remote image, form post and outside script. Only files in this folder load. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Agent swarm graph: a picture of your AI agents' work</title>
+<meta name="description" content="Make a network map of your AI agent activity. Runs entirely in your browser; your files never leave your computer.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Agent swarm graph</h1>
+    <p class="lead">A picture of how many AI agents worked for you, who started whom, and how much of it you typed yourself.</p>
+  </header>
+
+  <section class="privacy" aria-label="Privacy">
+    <h2>Your files stay on your computer</h2>
+    <ul>
+      <li><strong>Nothing is uploaded.</strong> There is no server behind this page. Your browser reads the files and draws the picture.</li>
+      <li><strong>The page cannot phone home.</strong> Its security policy blocks every network request, so it has no way to send data anywhere. You can turn off Wi-Fi after it loads and it still works.</li>
+      <li><strong>Only counts are kept.</strong> It counts messages and reads session titles and folder names. It never keeps what you or the agents wrote.</li>
+      <li><strong>Names are hidden unless you turn them on.</strong> Until then the picture shows only shapes, colours and counts.</li>
+      <li><strong>Open source.</strong> <a href="https://github.com/BaiqnBaiqn/agent-swarm-graph" rel="noopener">Read the code</a>, or run it from the command line instead.</li>
+    </ul>
+  </section>
+
+  <section class="step" aria-label="Choose your data">
+    <h2>1. Choose your data</h2>
+    <div class="choices">
+      <label class="btn primary" for="folder">Choose your Claude Code folder</label>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
+      <label class="btn" for="file">Open a data file</label>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+      <button class="btn" id="sample" type="button">Try the sample</button>
+    </div>
+    <details>
+      <summary>Where is the Claude Code folder?</summary>
+      <p>Claude Code keeps its sessions in a hidden folder called <code>.claude/projects</code> in your home folder. Choose that <code>projects</code> folder.</p>
+      <ul>
+        <li><strong>Mac:</strong> in the file window press <kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, type <code>~/.claude/projects</code> and press Return.</li>
+        <li><strong>Windows:</strong> paste <code>%USERPROFILE%\.claude\projects</code> into the address bar of the file window.</li>
+        <li><strong>Linux:</strong> press <kbd>Ctrl</kbd> <kbd>H</kbd> to show hidden folders, then open <code>.claude/projects</code>.</li>
+      </ul>
+      <p>Your browser will ask whether to let this page read the folder. Reading a large folder can take a minute or two.</p>
+    </details>
+    <p id="status" role="status" aria-live="polite"></p>
+    <progress id="progress" max="1" value="0" hidden></progress>
+  </section>
+
+  <section class="step" id="result" hidden aria-label="Your graph">
+    <h2>2. Your graph</h2>
+    <div class="controls">
+      <label>Period
+        <select id="days">
+          <option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option>
+          <option value="90">Last 90 days</option>
+          <option value="0">Everything</option>
+        </select>
+      </label>
+      <label class="grow">Headline
+        <input id="title" type="text" placeholder="Leave empty for the automatic headline" maxlength="120">
+      </label>
+      <label class="check"><input id="names" type="checkbox"> Show project names and thread titles</label>
+      <button class="btn" id="shuffle" type="button">Shuffle layout</button>
+    </div>
+    <p class="warn" id="namewarn" hidden>Names are showing. Check every label before you post this picture.</p>
+    <div id="graph" class="graph"></div>
+    <div class="choices">
+      <button class="btn primary" id="png" type="button">Download PNG</button>
+      <button class="btn" id="svg" type="button">Download SVG</button>
+      <button class="btn" id="json" type="button">Download the counts (JSON)</button>
+    </div>
+    <p class="note" id="numbers"></p>
+  </section>
+
+  <section class="step" aria-label="How it counts">
+    <h2>How it counts</h2>
+    <ul>
+      <li><strong>Agent:</strong> one session, or one subagent a session started, that did any work in the period. Its circle grows with the number of turns it took.</li>
+      <li><strong>Grey line:</strong> messages between two agents. A subagent's task and its result are two messages.</li>
+      <li><strong>Green line:</strong> prompts typed into a session. Prompts sent by another program through the SDK look the same in the files and are counted here too.</li>
+      <li><strong>Tan line:</strong> notifications from background tasks.</li>
+      <li><strong>Blocks at the top:</strong> your projects, one per folder you worked in.</li>
+    </ul>
+    <p class="note">The look follows the agent network map in METR's December 2026 report (CC BY). This project is not affiliated with METR.</p>
+  </section>
+
+  <footer>
+    <a href="https://github.com/BaiqnBaiqn/agent-swarm-graph" rel="noopener">Source on GitHub</a> · MIT licence
+  </footer>
+</main>
+<script src="swarm.js"></script>
+<script src="sample/sample.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
