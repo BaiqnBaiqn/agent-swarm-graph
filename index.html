@@ -25,7 +25,7 @@
     <ul>
       <li><strong>Nothing is uploaded.</strong> There is no server behind this page. Your browser reads the files and draws the picture.</li>
       <li><strong>The page does not phone home.</strong> Its security policy makes the browser block background requests, remote images and form posts, and its code contains no network calls. You can turn off Wi-Fi after it loads and it still works.</li>
-      <li><strong>Counts, plus a few names.</strong> It counts turns and messages. It also reads session titles, the short description of each subagent's task and the last part of each project folder's name. It keeps no message bodies and no tool output.</li>
+      <li><strong>Counts, plus a few names.</strong> It counts turns and messages. It also reads each agent's model id (shown in the picture), session titles, the short description of each subagent's task and the last part of each project folder's name. It keeps no message bodies and no tool output.</li>
       <li><strong>Names are hidden unless you turn them on.</strong> Until then the picture and the downloads show only shapes, colours and counts. A session title can repeat the first words of a prompt, so read every label before posting with names on.</li>
       <li><strong>Open source.</strong> <a href="https://github.com/BaiqnBaiqn/agent-swarm-graph" rel="noopener">Read the code</a>, or run it from the command line instead.</li>
     </ul>
@@ -41,7 +41,7 @@
       <button class="btn" id="sample" type="button">Try the sample</button>
       <button class="btn" id="reset" type="button" hidden>Start over</button>
     </div>
-    <p class="note">It reads Claude Code, Codex and Antigravity sessions. Add one folder per tool and per account; they add up into one picture.</p>
+    <p class="note">It reads Claude Code, Codex and Antigravity sessions, whichever model ran them. Add one folder per tool and per account; they add up into one picture.</p>
     <details>
       <summary>Which folders?</summary>
       <p>They are hidden folders in your home folder. Add each one you have:</p>
@@ -79,6 +79,7 @@
         <input id="title" type="text" placeholder="Leave empty for the automatic headline" maxlength="120">
       </label>
       <label class="check"><input id="names" type="checkbox"> Show project names and thread titles</label>
+      <label class="check"><input id="bymodel" type="checkbox"> Colour by model</label>
       <button class="btn" id="shuffle" type="button">Shuffle layout</button>
     </div>
     <p class="warn" id="namewarn" hidden>Names are showing. Check every label before you post this picture.</p>
@@ -99,6 +100,7 @@
       <li><strong>Green line:</strong> prompts typed into a session. Prompts sent by another program through the SDK look the same in the files and are counted here too.</li>
       <li><strong>Tan line:</strong> notifications from background tasks.</li>
       <li><strong>Blocks at the top:</strong> your projects, one per folder you worked in.</li>
+      <li><strong>Models:</strong> every agent counts, whichever model ran it. An agent that used several models is listed under the one that took most of its turns.</li>
     </ul>
     <p class="note">The look follows the agent network map in METR's December 2026 report (CC BY). This project is not affiliated with METR.</p>
   </section>

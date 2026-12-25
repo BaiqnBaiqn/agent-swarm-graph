@@ -4,7 +4,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var reader = null, fixed = null, current = null;
-  var state = { days: 30, names: false, title: '', seed: 7 };
+  var state = { days: 30, names: false, byModel: false, title: '', seed: 7 };
   var folders = 0;
   var sampleMode = false;   // the made-up sample always shows its names; it never changes your own setting
   function showNames() { return sampleMode || state.names; }
@@ -25,7 +25,7 @@
       status('No agent activity found in that period. Try a longer period, or check that you chose the "projects" folder.');
       return;
     }
-    var res = Swarm.render(data, { anonymize: !showNames(), title: state.title || undefined, seed: state.seed });
+    var res = Swarm.render(data, { anonymize: !showNames(), title: state.title || undefined, seed: state.seed, colorBy: state.byModel ? 'model' : undefined });
     // The drawing is built from escaped text; parse it as an inert SVG document, never as HTML.
     var doc = new DOMParser().parseFromString(res.svg, 'image/svg+xml');
     $('graph').replaceChildren(document.importNode(doc.documentElement, true));
@@ -35,7 +35,7 @@
     $('days').disabled = !reader;
     var s = res.stats;
     $('numbers').textContent = num(s.agents) + ' agents (' + num(s.threads) + ' threads, ' + num(s.subagents) + ' subagents), ' +
-      num(s.a2a) + ' messages between agents, ' + num(s.human) + ' prompts typed.';
+      num(s.a2a) + ' messages between agents, ' + num(s.human) + ' prompts typed' + (s.models ? ', ' + num(s.models) + (s.models === 1 ? ' model' : ' models') : '') + '.';
   }
 
   /* read one file as lines without holding the whole file in memory */
@@ -107,6 +107,7 @@
   });
   $('days').addEventListener('change', function (e) { state.days = +e.target.value; draw(); });
   $('names').addEventListener('change', function (e) { if (!sampleMode) { state.names = e.target.checked; draw(); } });
+  $('bymodel').addEventListener('change', function (e) { state.byModel = e.target.checked; draw(); });
   $('title').addEventListener('input', function (e) { state.title = e.target.value.trim(); draw(); });
   $('shuffle').addEventListener('click', function () { state.seed = (state.seed * 31 + 17) % 100003; draw(); });
 

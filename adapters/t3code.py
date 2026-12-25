@@ -24,12 +24,19 @@ q = lambda s, *args: db.execute(s, args).fetchall()
 projects = dict(q("select project_id, title from projection_projects"))
 items = dict(q("select thread_id, item_count from orchestration_v2_projection_thread_item_counts"))
 threads = {}
-for tid, pid, title, created, parent in q("""select thread_id, project_id, title, created_at,
-        json_extract(payload_json,'$.lineage.parentThreadId') from orchestration_v2_projection_threads"""):
-    threads[tid] = dict(id=tid, project=pid, title=title or "", created=created or "", parent=parent, runs=0)
+for tid, pid, title, created, parent, model in q("""select thread_id, project_id, title, created_at,
+        json_extract(payload_json,'$.lineage.parentThreadId'), json_extract(payload_json,'$.modelSelection.model')
+        from orchestration_v2_projection_threads"""):
+    threads[tid] = dict(id=tid, project=pid, title=title or "", created=created or "", parent=parent, runs=0, model=model or "", top=0)
 for tid, n in q("select thread_id, count(*) from orchestration_v2_projection_runs where requested_at>=? group by 1", START):
     if tid in threads:
         threads[tid]["runs"] = n
+# the model each thread ran on: the one most of its runs in the period used, whatever its maker
+for tid, model, n in q("""select thread_id, json_extract(payload_json,'$.modelSelection.model'), count(*)
+        from orchestration_v2_projection_runs where requested_at>=? group by 1, 2""", START):
+    t = threads.get(tid)
+    if t and model and n > t["top"]:
+        t["model"], t["top"] = model, n
 active = {tid: t for tid, t in threads.items() if t["runs"] or t["created"] >= START}
 
 links = collections.Counter(); human = collections.Counter(); auto = collections.Counter()
@@ -58,7 +65,7 @@ out = dict(
     window=dict(label=label, days=a.days),
     groups=[dict(id=gid[g], name=projects.get(g, "No project")) for g in used],
     agents=[dict(id=tid[t["id"]], parent=tid[t["parent"]] if t["parent"] in active else None, group=gid[t["project"]],
-                 label=t["title"], weight=max(1, items.get(t["id"], t["runs"]))) for t in active.values()],
+                 label=t["title"], weight=max(1, items.get(t["id"], t["runs"])), model=t["model"]) for t in active.values()],
     links=[dict(a=tid[k[0]], b=tid[k[1]], n=n) for k, n in links.items()],
     human=[dict(to=tid[k], n=n) for k, n in human.items()],
     auto=[dict(to=tid[k], n=n) for k, n in auto.items()],

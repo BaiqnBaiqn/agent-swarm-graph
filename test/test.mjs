@@ -40,16 +40,17 @@ function fixture() {
     u({ type: 'user', message: { role: 'user', content: 'please fix it SECRET-MARKER' } }),
     u({ type: 'user', isMeta: true, message: { role: 'user', content: 'meta SECRET-MARKER' } }),
     u({ type: 'user', message: { role: 'user', content: '<task-notification>done SECRET-MARKER</task-notification>' } }),
-    u({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'SECRET-MARKER reply' }, { type: 'tool_use', id: 'toolu_1', name: 'Agent', input: { prompt: 'SECRET-MARKER task' } }] } }),
+    u({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'SECRET-MARKER reply' }, { type: 'tool_use', id: 'toolu_1', name: 'Agent', input: { prompt: 'SECRET-MARKER task' } }] } }),
     u({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'SECRET-MARKER result' }] } }),
-    u({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } }),
+    u({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'done' }] } }),
+    u({ type: 'assistant', timestamp: '2026-01-01T00:00:00.000Z', message: { role: 'assistant', model: '<synthetic>', content: [] } }),
     u({ type: 'user', timestamp: '2026-01-01T00:00:00.000Z', message: { role: 'user', content: 'an old prompt' } }),
     'not json at all',
   ].join('\n'));
   r.addFile('projects/-home-alice-work-my-app/s1/subagents/agent-abc.meta.json', JSON.stringify({ toolUseId: 'toolu_1', description: 'Look at the form' }));
   r.addFile('projects/-home-alice-work-my-app/s1/subagents/agent-abc.jsonl', [
     u({ type: 'user', isSidechain: true, agentId: 'abc', message: { role: 'user', content: 'SECRET-MARKER task' } }),
-    u({ type: 'assistant', isSidechain: true, agentId: 'abc', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }),
+    u({ type: 'assistant', isSidechain: true, agentId: 'abc', message: { role: 'assistant', model: 'claude-haiku-5-5-20261001', content: [{ type: 'text', text: 'ok' }] } }),
   ].join('\n'));
   return r;
 }
@@ -114,6 +115,7 @@ function manyTools() {
   r.addFile('sessions/2026/12/20/rollout-2026-12-20T10-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee.jsonl', [
     c('session_meta', { id: '0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee', cwd: '/home/alice/work/my-app', creator_account_id: 'acct-PRIVATE', base_instructions: 'SECRET-MARKER' }),
     c('event_msg', { type: 'task_started' }),
+    c('turn_context', { model: 'gpt-6.2-sol', cwd: '/home/alice/SECRET-MARKER', summary: 'SECRET-MARKER' }),
     c('response_item', { type: 'message', role: 'user', content: 'SECRET-MARKER codex prompt' }),
     c('response_item', { type: 'function_call', name: 'shell', arguments: 'SECRET-MARKER' }),
     c('response_item', { type: 'message', role: 'assistant', content: 'SECRET-MARKER answer' }),
@@ -121,9 +123,9 @@ function manyTools() {
   ].join('\n'));
   r.addFile('providers/antigravity/hashPRIVATE/antigravity-acp/brain/brain-1/.system_generated/logs/transcript.jsonl', [
     JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-20T10:00:00Z', content: 'SECRET-MARKER ag prompt' }),
-    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-20T10:00:05Z', content: 'SECRET-MARKER plan' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-20T10:00:05Z', content: 'SECRET-MARKER plan', model: 'gemini-pro-orchestrator-neon' }),
     JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'ERROR', created_at: '2026-12-20T10:00:06Z' }),
-    JSON.stringify({ step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-20T10:00:07Z' }),
+    JSON.stringify({ step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-20T10:00:07Z', model: 'gemini-pro-orchestrator-neon' }),
   ].join('\n'));
   return r;
 }
@@ -137,6 +139,36 @@ test('reads Claude Code, Codex and Antigravity files into one picture', () => {
   assert.equal(d.groups.filter((g) => g.name === 'my-app').length, 1);   // the same project in two tools is one group
   const out = JSON.stringify(d);
   assert.ok(!/SECRET-MARKER|PRIVATE|alice|0199aaaa|brain-1/.test(out));
+});
+
+test('every agent carries its model, whatever the maker, and the picture names them all', () => {
+  const d = manyTools().finish({ days: 30, now: NOW });
+  assert.deepEqual(d.agents.map((a) => a.model).sort(), ['claude-haiku-5-5-20261001', 'claude-opus-5-5', 'gemini-pro-orchestrator-neon', 'gpt-6.2-sol']);
+  const res = Swarm.render(d, { anonymize: true });
+  assert.deepEqual(res.models.map((m) => m.name).sort(), ['GPT 6.2 Sol', 'Gemini Pro Orchestrator Neon', 'Haiku 5.5', 'Opus 5.5']);
+  assert.equal(res.models.reduce((s, m) => s + m.agents, 0) + res.unknownModel, res.stats.agents);   // nobody is left out
+  assert.ok(res.svg.includes('Models: ') && res.svg.includes('Haiku 5.5 (1)') && !res.svg.includes('my-app'));
+  // coloured by model: the legend lists models, and still one circle per agent
+  const col = Swarm.render(d, { anonymize: true, colorBy: 'model' });
+  assert.equal((col.svg.match(/<circle /g) || []).length, d.agents.length + 4);
+  const many = { agents: Array.from({ length: 30 }, (_, k) => ({ id: 'm' + k, model: 'maker-model-' + (k % 8) })).concat([{ id: 'none' }]) };
+  const wide = Swarm.render(many, { colorBy: 'model' });   // five colours, then one grey entry for the rest
+  assert.equal((wide.svg.match(/<circle /g) || []).length, 31 + 6);
+  assert.ok(wide.svg.includes('Other models and not recorded (11)'));
+  assert.ok(col.svg.includes('GPT 6.2 Sol (1)') && !col.svg.includes('Models: '));
+  // left out on request, in the picture and in the saved counts
+  assert.ok(!Swarm.render(d, { models: false }).svg.includes('Opus'));
+  assert.ok(!JSON.stringify(Swarm.clean(d, { models: false })).includes('opus'));
+  assert.equal(Swarm.clean(d, {}).agents.filter((a) => a.model).length, 4);
+});
+
+test('a model id cannot carry markup or an account number into the picture', () => {
+  const ids = ['"><img src=x onerror=alert(1)>', 'arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-4-1-20250805-v1:0', 'my model with spaces', '<synthetic>', 'x'.repeat(300), 'claude-opus-4-8[1m]'];
+  const data = { agents: ids.map((m, k) => ({ id: 'a' + k, model: m })) };
+  const res = Swarm.render(data, {}), saved = JSON.stringify(Swarm.clean(data, {}));
+  assert.deepEqual(res.models.map((m) => m.name).sort(), ['Opus 4.1', 'Opus 4.8']);
+  assert.equal(res.unknownModel, 4);
+  for (const bad of ['<img', '123456789012', 'arn:', 'with spaces', 'xxxxxxxxxx']) assert.ok(!res.svg.includes(bad) && !saved.includes(bad), bad);
 });
 
 test('the reader ignores copies and side files', () => {
@@ -160,7 +192,7 @@ test('an orchestrator overlay links sessions and replaces their prompt counts', 
     threads: [
       { id: 'T-main-PRIVATE', parent: null, group: 'Shop', title: 'Lead thread', natives: ['s1'], human: 5, auto: 1 },
       { id: 'T-codex-PRIVATE', parent: 'T-main-PRIVATE', group: 'Shop', title: 'Codex helper', natives: ['0199AAAA-bbbb-7ccc-8ddd-eeeeeeeeeeee'], human: 0 },
-      { id: 'T-nofile', parent: 'T-main-PRIVATE', group: 'Shop', title: 'No file left', natives: ['gone'], weight: 7 },
+      { id: 'T-nofile', parent: 'T-main-PRIVATE', group: 'Shop', title: 'No file left', natives: ['gone'], weight: 7, tool: 'newtool', model: 'brand-new-model-9' },
       { id: 'T-idle', parent: null, group: 'Shop', title: 'Nothing happened', natives: [] },
     ],
     links: [{ a: 'T-main-PRIVATE', b: 'T-codex-PRIVATE', n: 4 }, { a: 'T-main-PRIVATE', b: 'T-nofile', n: 2 }],
@@ -176,6 +208,9 @@ test('an orchestrator overlay links sessions and replaces their prompt counts', 
   assert.ok(!d.human.some((h) => h.to === codex.id));
   assert.equal(d.links.reduce((s, l) => s + l.n, 0), 4 + 2 + 2);
   assert.equal(d.groups.find((g) => g.id === lead.group).name, 'Shop');
+  // a thread whose files this tool cannot read still counts, under its own tool and model
+  assert.equal(nofile.model, 'brand-new-model-9'); assert.ok(d.sources.some((s) => s.tool === 'Newtool' && s.agents === 1));
+  assert.equal(lead.model, 'claude-opus-5-5'); assert.equal(codex.model, 'gpt-6.2-sol');   // what the files say ran
   assert.ok(!JSON.stringify(d).includes('PRIVATE'));
 });
 

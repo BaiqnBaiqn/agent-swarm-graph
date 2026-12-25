@@ -1,6 +1,6 @@
 {
   "name": "agent-swarm-graph",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Draw a network map of your AI agent activity. Runs locally; nothing is uploaded.",
   "license": "MIT",
   "type": "commonjs",

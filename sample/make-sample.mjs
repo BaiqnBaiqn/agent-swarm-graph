@@ -12,6 +12,9 @@ const projects = [
   ['ops', 'Ops scripts', ['Backup check']],
 ];
 const jobs = ['Explore the codebase', 'Write tests', 'Review the diff', 'Fix failing test', 'Compare two approaches', 'Read the logs', 'Draft the migration', 'Check accessibility', 'Profile the slow path', 'Update the docs', 'Reproduce the bug', 'Research library options', 'Verify the fix', 'Summarise findings'];
+// model ids of several makers, so the sample shows a mixed fleet
+const leads = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-opus-5-5', 'gpt-6.2-sol'];
+const helpers = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gemini-pro-orchestrator-neon', 'gpt-6.2-sol'];
 const data = { window: { label: 'Nov 25 – Dec 24, 2026', days: 30 }, groups: [], agents: [], links: [], human: [], auto: [] };
 let id = 0;
 const sizes = [150, 60, 34, 22, 16, 12, 9, 8, 6, 5, 4, 3, 3, 2, 1];
@@ -21,18 +24,18 @@ for (const [gid, name, threads] of projects) {
   for (const title of threads) {
     const tid = 't' + id++, kids = sizes[ti++ % sizes.length];
     const turns = 120 + Math.round(rnd() * 400) + kids * 28;
-    data.agents.push({ id: tid, parent: null, group: gid, label: title, weight: turns });
+    data.agents.push({ id: tid, parent: null, group: gid, label: title, weight: turns, model: leads[ti % leads.length] });
     data.human.push({ to: tid, n: 4 + Math.round(rnd() * 20) + Math.round(kids * 0.4) });
     if (rnd() < 0.5) data.auto.push({ to: tid, n: 1 + Math.round(rnd() * 12) });
     const subs = [];
     for (let k = 0; k < kids; k++) {
       const sid = 'a' + id++, heavy = rnd() < 0.08;
-      data.agents.push({ id: sid, parent: tid, group: gid, label: pick(jobs), weight: heavy ? 150 + Math.round(rnd() * 500) : 4 + Math.round(rnd() * rnd() * 110) });
+      data.agents.push({ id: sid, parent: tid, group: gid, label: pick(jobs), weight: heavy ? 150 + Math.round(rnd() * 500) : 4 + Math.round(rnd() * rnd() * 110), model: helpers[(id + k) % helpers.length] });
       data.links.push({ a: tid, b: sid, n: heavy ? 6 + Math.round(rnd() * 30) : 2 + (rnd() < 0.2 ? Math.round(rnd() * 5) : 0) });
       subs.push(sid);
       if (heavy) for (let j = 0, m = 2 + Math.round(rnd() * 6); j < m; j++) {
         const cid = 'a' + id++;
-        data.agents.push({ id: cid, parent: sid, group: gid, label: pick(jobs), weight: 3 + Math.round(rnd() * 40) });
+        data.agents.push({ id: cid, parent: sid, group: gid, label: pick(jobs), weight: 3 + Math.round(rnd() * 40), model: helpers[(id * 5 + j) % helpers.length] });
         data.links.push({ a: sid, b: cid, n: 2 });
       }
     }

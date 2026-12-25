@@ -6,7 +6,7 @@
  * Data format (see README): {
  *   window: { label, days },
  *   groups: [{ id, name }],
- *   agents: [{ id, parent, group, label, weight }],
+ *   agents: [{ id, parent, group, label, weight, model }],   model is optional: the model's id, any maker
  *   links:  [{ a, b, n }],        messages between two agents
  *   human:  [{ to, n }],          prompts a person typed
  *   auto:   [{ to, n }]           optional: scheduled tasks and notifications
@@ -66,6 +66,27 @@
     return lines;
   }
 
+  /* A model's id as the tools record it, from any maker. Only the last part of a path-like id is kept
+   * (a cloud deployment id can carry an account number before it), and anything unusual is dropped. */
+  function modelId(m) {
+    m = m == null ? '' : String(m).trim();
+    if (!m || m.length > 200 || m.charAt(0) === '<') return '';
+    m = m.replace(/\[[^\]]*\]$/, '').replace(/^.*\//, '').replace(/^(?:[a-z]{2,6}\.)?(?:anthropic|openai|google|meta|mistral|amazon|cohere|deepseek|xai)\./i, '').replace(/(?:-v\d+)?:\d+$/, '');
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(m) ? m : '';
+  }
+  /* claude-opus-5-5 -> Opus 5.5, gpt-6.2-sol -> GPT 6.2 Sol: no list of known models to go out of date */
+  function modelName(id) {
+    var parts = String(id).split(/[-_]+/).filter(function (p) { return p && !/^\d{6,8}$/.test(p) && p !== 'latest'; });
+    if (parts.length > 1 && /^claude$/i.test(parts[0])) parts.shift();
+    var out = [];
+    parts.forEach(function (p) {
+      var last = out[out.length - 1];
+      if (/^\d+$/.test(p) && last && /^\d+(\.\d+)*$/.test(last)) out[out.length - 1] = last + '.' + p;
+      else out.push(/^(gpt|glm|llm|oss)$/i.test(p) ? p.toUpperCase() : /^[a-z]{2,}$/.test(p) ? p.charAt(0).toUpperCase() + p.slice(1) : p);
+    });
+    return out.join(' ') || String(id);
+  }
+
   /* ---------- 1. prepare: validate, fold small groups, count ---------- */
   function prepare(data, opts) {
     opts = opts || {};
@@ -75,7 +96,8 @@
       if (x == null || x.id == null || agents.has(String(x.id))) return;
       agents.set(String(x.id), {
         id: String(x.id), parent: x.parent == null ? null : String(x.parent), group: String(x.group == null ? 'none' : x.group),
-        label: x.label ? String(x.label) : '', weight: Math.max(1, +x.weight || 1), kids: 0, msgs: 0, human: 0, auto: 0
+        label: x.label ? String(x.label) : '', weight: Math.max(1, +x.weight || 1), kids: 0, msgs: 0, human: 0, auto: 0,
+        model: opts.models === false ? '' : modelId(x.model)
       });
     });
     agents.forEach(function (x) { if (x.parent && (!agents.has(x.parent) || x.parent === x.id)) x.parent = null; });
@@ -103,6 +125,25 @@
     var gmap = new Map(); groups.forEach(function (g) { gmap.set(g.id, g); });
     agents.forEach(function (x) { x.g = gmap.get(x.group) || other; x.g.n++; if (opts.anonymize) x.label = ''; });
 
+    // models, most agents first; an agent counts under the model that did most of its work
+    var mcount = new Map(), unknown = 0;   // by display name, so two dated ids of one model count together
+    agents.forEach(function (x) {
+      x.mname = x.model ? modelName(x.model) : '';
+      if (x.mname) mcount.set(x.mname, (mcount.get(x.mname) || 0) + 1); else unknown++;
+    });
+    var models = Array.from(mcount.keys()).sort(function (p, q) { return mcount.get(q) - mcount.get(p) || (p < q ? -1 : 1); })
+      .map(function (nm) { return { name: nm, n: mcount.get(nm), color: PALETTE[5] }; });
+    var byModel = opts.colorBy === 'model' && models.length > 0, swatches = groups;
+    if (byModel) {
+      // the five most used models get a colour each; the rest, and agents whose model is not recorded, are grey
+      var top = models.slice(0, 5), rest = models.slice(5), mcolor = new Map();
+      top.forEach(function (m, k) { m.color = PALETTE[k]; mcolor.set(m.name, m.color); });
+      swatches = top.map(function (m) { return { name: m.name, n: m.n, color: m.color }; });
+      var restN = rest.reduce(function (p, m) { return p + m.n; }, 0);
+      if (rest.length || unknown) swatches.push({ name: !unknown ? rest.length + ' other models' : !rest.length ? 'Model not recorded' : 'Other models and not recorded', n: restN + unknown, color: PALETTE[5] });
+      agents.forEach(function (x) { x.color = mcolor.get(x.mname) || PALETTE[5]; });
+    } else agents.forEach(function (x) { x.color = x.g.color; });
+
     var linkMap = new Map(), a2a = 0;
     (data.links || []).forEach(function (l) {
       var p = agents.get(String(l.a)), q = agents.get(String(l.b)), n = +l.n || 0;
@@ -120,7 +161,8 @@
     var roots = list.filter(function (x) { return !x.parent; });
     return {
       agents: list, roots: roots, groups: groups, links: Array.from(linkMap.values()),
-      stats: { agents: list.length, threads: roots.length, subagents: list.length - roots.length, a2a: a2a, human: human, auto: auto },
+      models: models, unknownModel: unknown, swatches: swatches, byModel: byModel,
+      stats: { agents: list.length, threads: roots.length, subagents: list.length - roots.length, a2a: a2a, human: human, auto: auto, models: models.length },
       window: data.window || {}
     };
   }
@@ -129,7 +171,7 @@
    * and (unless names are asked for) project names replaced and labels blanked. */
   function clean(data, opts) {
     opts = opts || {};
-    var m = prepare(data, { anonymize: !opts.names, maxGroups: 1e9 });
+    var m = prepare(data, { anonymize: !opts.names, maxGroups: 1e9, models: opts.models });
     var gid = new Map(), aid = new Map();
     m.groups.forEach(function (g, k) { gid.set(g, 'g' + k); });
     m.agents.forEach(function (a, k) { aid.set(a, 'a' + k); });
@@ -138,7 +180,7 @@
     return {
       window: { label: String(w.label || '').slice(0, 60), days: +w.days || 0 },
       groups: m.groups.map(function (g) { return { id: gid.get(g), name: g.name }; }),
-      agents: m.agents.map(function (a) { return { id: aid.get(a), parent: a.parent ? aid.get(byId.get(a.parent)) : null, group: gid.get(a.g), label: a.label, weight: a.weight }; }),
+      agents: m.agents.map(function (a) { var r = { id: aid.get(a), parent: a.parent ? aid.get(byId.get(a.parent)) : null, group: gid.get(a.g), label: a.label, weight: a.weight }; if (a.model) r.model = a.model; return r; }),
       links: m.links.map(function (l) { return { a: aid.get(l.a), b: aid.get(l.b), n: l.n }; }),
       human: m.agents.filter(function (a) { return a.human; }).map(function (a) { return { to: aid.get(a), n: a.human }; }),
       auto: m.agents.filter(function (a) { return a.auto; }).map(function (a) { return { to: aid.get(a), n: a.auto }; }),
@@ -294,7 +336,22 @@
     var shift = bodyTop + 4 - top;
     model.agents.forEach(function (a) { a.y += shift; });
     bodyBot = Math.max(bot + shift + 30, bodyTop + (hasAuto ? 330 : 220));
-    var legendY = bodyBot + 54, H = legendY + 36 + 78;
+    // one line (two at most) naming every model, unless the circles are already coloured by model
+    var mText = '', mLines = [];
+    if (model.models.length && !model.byModel) {
+      mText = 'Models: ' + model.models.slice(0, 12).map(function (m) { return m.name + ' (' + fmt(m.n) + ')'; }).join(' · ');
+      if (model.models.length > 12) mText += ' · ' + (model.models.length - 12) + ' more';
+      if (model.unknownModel) mText += ' · not recorded (' + fmt(model.unknownModel) + ')';
+      mLines = wrap(mText, 16, W - 2 * M, 2, false);
+    }
+    // the colour key, wrapped onto a second row when it does not fit
+    var keyRows = [[]], kx = M + 4;
+    model.swatches.forEach(function (g) {
+      var t = g.name + ' (' + fmt(g.n) + ')', w = 24 + textW(t, 17), row = keyRows[keyRows.length - 1];
+      if (kx + w > W - M && row.length) { keyRows.push(row = []); kx = M + 4; }
+      row.push({ x: kx, t: t, color: g.color }); kx += w + 30;
+    });
+    var legendY = bodyBot + 54, keysH = (keyRows.length - 1) * 30, H = legendY + keysH + 36 + 78 + (mLines.length ? 8 + mLines.length * 24 : 0);
 
     A('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" font-family="' + FONT + '" role="img" aria-label="' + esc(title) + '">');
     A('<rect width="' + W + '" height="' + H + '" fill="' + C.paper + '"/>');
@@ -350,7 +407,7 @@
     // circles, small ones first
     var circles = model.agents.slice().sort(function (p, q) { return p.r - q.r; });
     circles.forEach(function (a) {
-      A('<circle cx="' + f1(a.x) + '" cy="' + f1(a.y) + '" r="' + f1(a.r) + '" fill="' + a.g.color + '" stroke="#fff" stroke-width="' + (a.r > 5 ? 1.5 : 0.8) + '"/>');
+      A('<circle cx="' + f1(a.x) + '" cy="' + f1(a.y) + '" r="' + f1(a.r) + '" fill="' + a.color + '" stroke="#fff" stroke-width="' + (a.r > 5 ? 1.5 : 0.8) + '"/>');
     });
 
     // labels: inside big circles, beside the next most important ones
@@ -419,13 +476,12 @@
     }
 
     // legend
-    var lx = M + 4;
-    gs.forEach(function (g) {
-      var t = g.name + ' (' + fmt(g.n) + ')';
-      A('<circle cx="' + f1(lx + 8) + '" cy="' + (legendY - 6) + '" r="8" fill="' + g.color + '"/><text x="' + f1(lx + 24) + '" y="' + legendY + '" font-size="17" fill="' + C.ink + '">' + esc(t) + '</text>');
-      lx += 24 + textW(t, 17) + 30;
+    keyRows.forEach(function (row, r) {
+      row.forEach(function (k) {
+        A('<circle cx="' + f1(k.x + 8) + '" cy="' + (legendY + r * 30 - 6) + '" r="8" fill="' + k.color + '"/><text x="' + f1(k.x + 24) + '" y="' + (legendY + r * 30) + '" font-size="17" fill="' + C.ink + '">' + esc(k.t) + '</text>');
+      });
     });
-    var ly = legendY + 36; lx = M;
+    var ly = legendY + keysH + 36, lx = M;
     function lineKey(color, w, text) {
       A('<path d="M' + f1(lx) + ' ' + (ly - 6) + 'h30" stroke="' + color + '" stroke-width="' + w + '" stroke-linecap="round"/><text x="' + f1(lx + 40) + '" y="' + ly + '" font-size="17" fill="' + C.ink + '">' + esc(text) + '</text>');
       lx += 40 + textW(text, 17) + 34;
@@ -433,10 +489,12 @@
     lineKey(C.thick, 3, 'Messages between agents');
     if (s.human) lineKey(C.green, 3, 'Prompts typed by hand');
     if (hasAuto) lineKey(C.tan, 3, 'Scheduled tasks and notifications');
+    mLines.forEach(function (l, k) { A('<text x="' + M + '" y="' + (ly + 38 + k * 24) + '" font-size="16" fill="' + C.mute + '">' + esc(l) + '</text>'); });
     A('<text x="' + M + '" y="' + (H - 26) + '" font-size="15" fill="' + C.greenText + '">' + esc(model.window.label || '') + '</text>');
     if (opts.credit !== false) A('<text x="' + (W - M) + '" y="' + (H - 26) + '" text-anchor="end" font-size="15" fill="' + C.greenText + '">' + esc(opts.credit || 'agent-swarm-graph') + '</text>');
     A('</svg>');
-    return { svg: o.join(''), width: W, height: H, stats: s, groups: gs.map(function (g) { return { name: g.name, agents: g.n, prompts: g.human }; }), title: title, subtitle: sub };
+    return { svg: o.join(''), width: W, height: H, stats: s, groups: gs.map(function (g) { return { name: g.name, agents: g.n, prompts: g.human }; }),
+      models: model.models.map(function (m) { return { name: m.name, agents: m.n }; }), unknownModel: model.unknownModel, title: title, subtitle: sub };
   }
 
   /* ---------- 4. reader for session files ----------
@@ -444,8 +502,8 @@
    *   Claude Code   <project>/<session>.jsonl  and  <project>/<session>/subagents/agent-<id>.jsonl (+ .meta.json)
    *   Codex         sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl
    *   Antigravity   brain/<id>/.system_generated/logs/transcript.jsonl
-   * Keeps counts, days, the last part of each project folder's name, session titles and the short
-   * description of each subagent's task. Never keeps the body of a message or any tool output.
+   * Keeps counts, days, the model's id, the last part of each project folder's name, session titles and
+   * the short description of each subagent's task. Never keeps the body of a message or any tool output.
    */
   var TOOLS = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
   function sessionReader() {
@@ -475,7 +533,7 @@
       var key = c.tool + ':' + (c.sub ? c.session + '/' : '') + c.native, a = agents.get(key);
       if (!a) {
         a = { key: key, tool: c.tool, sub: !!c.sub, proj: c.proj || '', session: c.sub ? 'claude:' + c.session : null, native: c.native,
-          days: new Map(), title: '', cwd: '', toolUseId: null, acct: -1, spawned: false, parentNative: null, files: new Set() };
+          days: new Map(), title: '', cwd: '', toolUseId: null, acct: -1, spawned: false, parentNative: null, files: new Set(), models: new Map() };
         if (c.acct) a.acct = account(c.tool, c.acct);
         agents.set(key, a);
       }
@@ -485,6 +543,13 @@
       var t = Date.parse(ts); if (!(t > 0)) return;
       var d = Math.floor(t / DAY), row = a.days.get(d); if (!row) a.days.set(d, row = [0, 0, 0]);
       row[slot]++;
+    }
+    function note(a, m) { m = modelId(m); if (m) a.models.set(m, (a.models.get(m) || 0) + 1); }
+    function mainModel(list) {   // the model that took the most turns across these files
+      var sum = new Map(), best = '', bn = 0;
+      list.forEach(function (a) { a.models.forEach(function (n, m) { sum.set(m, (sum.get(m) || 0) + n); }); });
+      sum.forEach(function (n, m) { if (n > bn || (n === bn && m < best)) { best = m; bn = n; } });
+      return best;
     }
     function isText(c) {
       if (typeof c === 'string') return c;
@@ -506,6 +571,7 @@
       if (o.cwd && !a.cwd) a.cwd = String(o.cwd);
       if (o.type === 'assistant') {
         bump(a, o.timestamp, 0);
+        if (o.message && o.message.model) note(a, o.message.model);
         var c = o.message && o.message.content;
         if (Array.isArray(c)) for (var i = 0; i < c.length; i++) {
           var b = c[i];
@@ -524,9 +590,10 @@
     var CODEX_HEAD = /^\{"timestamp":"[^"]*","type":"([a-z_]+)"/, CODEX_WORK = { function_call: 1, custom_tool_call: 1, local_shell_call: 1 };
     function codexLine(a, text) {
       var m = CODEX_HEAD.exec(text.slice(0, 90)), o;
-      if (m && m[1] !== 'response_item' && m[1] !== 'event_msg' && m[1] !== 'session_meta') return;
+      if (m && m[1] !== 'response_item' && m[1] !== 'event_msg' && m[1] !== 'session_meta' && m[1] !== 'turn_context') return;
       try { o = JSON.parse(text); } catch (e) { return; }
       var p = o && o.payload; if (!p || typeof p !== 'object') return;
+      if (o.type === 'turn_context') { if (p.model) note(a, p.model); return; }
       if (o.type === 'session_meta') {
         if (p.cwd && !a.cwd) a.cwd = String(p.cwd);
         if (p.creator_account_id) a.acct = account('codex', p.creator_account_id);
@@ -541,7 +608,7 @@
       var o; try { o = JSON.parse(text); } catch (e) { return; }
       if (!o || typeof o !== 'object') return;
       if (o.type === 'USER_INPUT') bump(a, o.created_at, 1);
-      else if (o.source === 'MODEL' && o.status === 'DONE') bump(a, o.created_at, 0);
+      else if (o.source === 'MODEL' && o.status === 'DONE') { bump(a, o.created_at, 0); if (o.model) note(a, o.model); }
     }
     function lineFn(tool) { return tool === 'claude' ? claudeLine : tool === 'codex' ? codexLine : antiLine; }
     // one file is read once, even if its folder is added twice
@@ -573,7 +640,7 @@
 
     /* finish({ days, now, overlay }) -> data in the documented format.
      * overlay (optional) comes from an orchestrator's own records, for example T3 Code:
-     *   { threads: [{ id, parent, group, title, natives: [session ids], weight, human, auto }], links: [{ a, b, n }] }
+     *   { threads: [{ id, parent, group, title, natives: [session ids], weight, human, auto, tool, model }], links: [{ a, b, n }] }
      * A thread in the overlay stands in for the session files it names, so nothing is counted twice,
      * and the overlay says who started whom and which prompts a person typed. */
     function finish(opts) {
@@ -602,7 +669,8 @@
           files.forEach(function (f) { turns += f.turns; tool = tool || f.tool; if (f.acct >= 0) acct = f.acct; });
           var w = turns || +t.weight || 0;
           if (!w) return;
-          var node = { id: 'a' + nodes.length, parentRef: t.parent == null ? null : String(t.parent), groupName: String(t.group || 'No project'), label: String(t.title || ''), weight: w, human: +t.human || 0, auto: +t.auto || 0 };
+          var node = { id: 'a' + nodes.length, parentRef: t.parent == null ? null : String(t.parent), groupName: String(t.group || 'No project'), label: String(t.title || ''), weight: w, human: +t.human || 0, auto: +t.auto || 0,
+            model: mainModel(files) || modelId(t.model) };
           nodes.push(node); tnode.set(String(t.id), node);
           files.forEach(function (f) { f.merged = node; });
           tally(tool || String(t.tool || 'other'), acct);
@@ -613,7 +681,7 @@
       var fnode = new Map();
       live.forEach(function (a) {
         if (a.merged) return;
-        var node = { id: 'a' + nodes.length, parent: null, groupName: '', label: a.title || '', weight: a.turns, human: 0, auto: 0, file: a };
+        var node = { id: 'a' + nodes.length, parent: null, groupName: '', label: a.title || '', weight: a.turns, human: 0, auto: 0, file: a, model: mainModel([a]) };
         nodes.push(node); fnode.set(a, node); tally(a.tool, a.acct);
       });
       function nodeOf(a) { return a ? (a.merged || fnode.get(a) || null) : null; }
@@ -636,11 +704,13 @@
       var gid = new Map();
       nodes.forEach(function (n) {
         if (!gid.has(n.groupName)) { gid.set(n.groupName, 'g' + gid.size); out.groups.push({ id: gid.get(n.groupName), name: n.groupName }); }
-        out.agents.push({ id: n.id, parent: n.parent ? n.parent.id : null, group: gid.get(n.groupName), label: n.label, weight: n.weight });
+        var row = { id: n.id, parent: n.parent ? n.parent.id : null, group: gid.get(n.groupName), label: n.label, weight: n.weight };
+        if (n.model) row.model = n.model;
+        out.agents.push(row);
         if (n.human) out.human.push({ to: n.id, n: n.human });
         if (n.auto) out.auto.push({ to: n.id, n: n.auto });
       });
-      Object.keys(perTool).sort().forEach(function (tool) { out.sources.push({ tool: TOOLS[tool] || 'Other', agents: perTool[tool], accounts: acctSeen[tool] ? acctSeen[tool].size : 0 }); });
+      Object.keys(perTool).sort().forEach(function (tool) { out.sources.push({ tool: TOOLS[tool] || (/^[A-Za-z][A-Za-z0-9 ._-]{0,23}$/.test(tool) && tool !== 'other' ? modelName(tool) : 'Other'), agents: perTool[tool], accounts: acctSeen[tool] ? acctSeen[tool].size : 0 }); });
       function label(d) { var dt = new Date(d * DAY + DAY / 2); return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][dt.getUTCMonth()] + ' ' + dt.getUTCDate(); }
       if (nodes.length) {
         var a0 = days > 0 ? from : (lo === Infinity ? today : lo), a1 = days > 0 ? today : (hi === -Infinity ? today : hi);
@@ -651,5 +721,5 @@
     return { wants: wants, addFile: addFile, open: open, finish: finish };
   }
 
-  return { render: render, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, version: '0.2.0' };
+  return { render: render, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.3.0' };
 });

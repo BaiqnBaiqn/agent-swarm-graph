@@ -29,6 +29,8 @@ Options:
   --days N            look back N days (default 30; 0 = everything)
   --out FILE          write FILE (.svg or .html; default graph.svg)
   --names             show project names and thread titles (hidden by default, for every source)
+  --color model       colour the circles by model instead of by project
+  --no-models         leave model names out of the picture and the saved counts
   --title TEXT        headline;  --subtitle TEXT
   --json FILE         also save the counts as JSON (names hidden unless --names)
 `);
@@ -78,15 +80,26 @@ async function t3Overlay(t3home) {
   const items = new Map(q('select thread_id as id, item_count as n from orchestration_v2_projection_thread_item_counts').map((r) => [r.id, r.n]));
   const threads = new Map();
   for (const r of q(`select thread_id as id, project_id as project, title, created_at as created, default_provider as tool,
-      json_extract(payload_json,'$.lineage.parentThreadId') as parent from orchestration_v2_projection_threads`))
-    threads.set(r.id, { id: r.id, project: r.project, title: r.title || '', created: r.created || '', parent: r.parent, tool: r.tool, runs: 0, natives: [], human: 0, auto: 0 });
+      json_extract(payload_json,'$.lineage.parentThreadId') as parent, json_extract(payload_json,'$.modelSelection.model') as model
+      from orchestration_v2_projection_threads`))
+    threads.set(r.id, { id: r.id, project: r.project, title: r.title || '', created: r.created || '', parent: r.parent, tool: r.tool, runs: 0, natives: [], human: 0, auto: 0, model: r.model || '', top: 0 });
   for (const r of q('select thread_id as id, count(*) as n from orchestration_v2_projection_runs where requested_at >= ? group by 1', START))
     if (threads.has(r.id)) threads.get(r.id).runs = r.n;
+  // the model each thread ran on: the one most of its runs in the period used, whatever its maker
+  for (const r of q(`select thread_id as id, json_extract(payload_json,'$.modelSelection.model') as model, count(*) as n
+      from orchestration_v2_projection_runs where requested_at >= ? group by 1, 2`, START)) {
+    const t = threads.get(r.id);
+    if (t && r.model && r.n > t.top) { t.model = String(r.model); t.top = r.n; }
+  }
   for (const r of q(`select thread_id as id, json_extract(payload_json,'$.nativeThreadRef.nativeId') as native from orchestration_v2_projection_provider_threads`))
     if (r.native && threads.has(r.id)) threads.get(r.id).natives.push(String(r.native));
-  const subs = q(`select thread_id as parent, child_thread_id as child, status, started_at as at,
+  const subs = q(`select thread_id as parent, child_thread_id as child, status, started_at as at, json_extract(payload_json,'$.model') as model,
       json_extract(payload_json,'$.nativeTaskRef.nativeId') as native from orchestration_v2_projection_subagents`);
-  for (const r of subs) if (r.native && threads.has(r.child)) threads.get(r.child).natives.push(String(r.native));
+  for (const r of subs) {
+    const t = threads.get(r.child); if (!t) continue;
+    if (r.native) t.natives.push(String(r.native));
+    if (r.model && !t.top) t.model = String(r.model);
+  }
   const active = new Map([...threads].filter(([, t]) => t.runs || t.created >= START));
   const links = new Map();
   const link = (a, b) => { const k = a < b ? a + '\u0001' + b : b + '\u0001' + a; links.set(k, (links.get(k) || 0) + 1); };
@@ -104,7 +117,7 @@ async function t3Overlay(t3home) {
   const toolName = { claudeAgent: 'claude', codex: 'codex', antigravity: 'antigravity' };
   return {
     threads: [...active.values()].map((t) => ({ id: t.id, parent: active.has(t.parent) ? t.parent : null, group: projects.get(t.project) || 'No project',
-      title: t.title === 'Deleted thread' ? '' : t.title, natives: t.natives, weight: Math.max(1, items.get(t.id) || t.runs), human: t.human, auto: t.auto, tool: toolName[t.tool] || 'other' })),
+      title: t.title === 'Deleted thread' ? '' : t.title, natives: t.natives, weight: Math.max(1, items.get(t.id) || t.runs), human: t.human, auto: t.auto, tool: toolName[t.tool] || String(t.tool || 'other'), model: t.model })),
     links: [...links].map(([k, n]) => { const [a, b] = k.split('\u0001'); return { a, b, n }; }),
   };
 }
@@ -164,11 +177,13 @@ else {
 
 // Names stay hidden unless --names is given, in the picture and in the saved counts alike.
 const names = flag('names') || flag('sample');
-if (opt('json')) fs.writeFileSync(opt('json'), JSON.stringify(Swarm.clean(data, { names })));
-const res = Swarm.render(data, { anonymize: !names, title: opt('title'), subtitle: opt('subtitle') });
+const models = !flag('no-models');
+if (opt('json')) fs.writeFileSync(opt('json'), JSON.stringify(Swarm.clean(data, { names, models })));
+const res = Swarm.render(data, { anonymize: !names, models, colorBy: opt('color') === 'model' ? 'model' : undefined, title: opt('title'), subtitle: opt('subtitle') });
 const out = opt('out', 'graph.svg');
 fs.writeFileSync(out, out.endsWith('.html')
   ? '<!doctype html><html><head><meta charset="utf-8"><title>Agent swarm graph</title></head><body style="margin:0;background:#fff">' + res.svg + '</body></html>'
   : res.svg);
 for (const s of data.sources || []) console.log(`  ${s.tool}: ${s.agents} agents` + (s.accounts ? `, ${s.accounts} account${s.accounts > 1 ? 's' : ''}` : ''));
+if (res.models.length) console.log('  models: ' + res.models.map((m) => `${m.name} ${m.agents}`).join(', ') + (res.unknownModel ? `, not recorded ${res.unknownModel}` : ''));
 console.log(`${out}: ${res.stats.agents} agents, ${res.stats.threads} threads, ${res.stats.a2a} messages between agents, ${res.stats.human} prompts`);
