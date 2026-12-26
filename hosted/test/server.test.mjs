@@ -332,12 +332,73 @@ test('the limits hold: graphs per account, per hour, agents in a graph, size of 
   assert.equal((await publish(b, {})).status, 201);
   s.clock.ms += 2 * 3600_000;
   assert.equal((await publish(b, {})).status, 409, 'fourth graph for the account');
+  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 3);
   const many = { agents: Array.from({ length: 601 }, (_, k) => ({ id: 'x' + k })) };
-  const c = browser(s.base); await signIn(c, s, 'github', 4);
+  const roomy = await site(t, { limits: { perHour: 50, maxAgents: 600, bodyBytes: 200_000 } }), c = browser(roomy.base);
+  await signIn(c, roomy, 'github', 4);
   assert.equal((await publish(c, { data: many })).status, 413);
   assert.equal((await publish(c, { data: { agents: [{ id: 'a', label: 'x'.repeat(250_000) }] } })).status, 413);
   for (const junk of ['not json', '{"data":5}', '{"data":{"agents":[]}}', 'null']) assert.equal((await c.go('/api/graphs', { method: 'POST', body: junk })).status, 400, junk);
-  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 3);
+  assert.equal(roomy.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 0);
+});
+
+test('a graph built to take minutes to draw is refused, and the site keeps answering meanwhile', async (t) => {
+  // catches: one crafted request stalling every other visitor (a 10,000-agent chain takes minutes to lay out)
+  const s = await site(t, { limits: { drawMs: 400 } }), b = browser(s.base);
+  await signIn(b, s, 'github', 41);
+  const chain = { agents: Array.from({ length: 10_000 }, (_, k) => ({ id: 'c' + k, parent: k ? 'c' + (k - 1) : null, weight: 5 })) };
+  const started = Date.now(), slow = publish(b, { data: chain });
+  await new Promise((r) => setTimeout(r, 150));
+  const ping = Date.now(); assert.equal((await browser(s.base).go('/healthz')).status, 200);
+  assert.ok(Date.now() - ping < 300, 'another visitor was answered while the graph was being drawn');
+  const res = await slow;
+  assert.equal(res.status, 422); assert.ok(Date.now() - started < 5000);
+  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 0);
+  assert.equal((await publish(b, {})).status, 201, 'and the next ordinary graph still publishes');
+});
+
+test('requests sent at the same moment cannot slip past a limit together', async (t) => {
+  // catches: several requests each passing the limit check before any of them has been stored
+  const s = await site(t, { limits: { perUser: 1, studyPerDay: 1, atOnce: 8 } }), b = browser(s.base);
+  await signIn(b, s, 'github', 42);
+  const published = await Promise.all([1, 2, 3, 4].map((k) => publish(b, { seed: k })));
+  assert.equal(published.filter((r) => r.status === 201).length, 1, published.map((r) => r.status).join(' '));
+  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 1);
+  const added = await Promise.all([1, 2, 3, 4].map((k) => b.go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] } } })));
+  assert.equal(added.filter((r) => r.status === 201).length, 1, added.map((r) => r.status).join(' '));
+  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM study').get().n, 1);
+  // and a burst larger than the site takes on at once is turned away, not queued
+  const few = await site(t, { limits: { atOnce: 1 } }), c = browser(few.base), d = browser(few.base);
+  await signIn(c, few, 'github', 1); await signIn(d, few, 'github', 2);
+  const both = await Promise.all([publish(c, {}), publish(d, {})]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 503]);
+});
+
+test('deleting a graph does not buy another attempt this hour, but it does give its space back', async (t) => {
+  // catches: publish-and-delete in a loop to keep the server drawing, and a disk limit that stays hit for ever once reached
+  const s = await site(t, { limits: { perHour: 3 } }), b = browser(s.base);
+  await signIn(b, s, 'github', 43);
+  const userId = s.app.store.raw.prepare('SELECT id FROM users').get().id;
+  let graphBytes = 0;
+  for (let k = 0; k < 3; k++) {
+    const { id } = await (await publish(b, {})).json();
+    graphBytes = s.app.store.bytesByUser(userId);
+    await b.go('/g/' + id + '/delete', { method: 'POST' });
+  }
+  assert.equal((await publish(b, {})).status, 429);
+  // room for one graph and a half
+  const tight = await site(t, { limits: { diskBytes: s.app.store.bytesInUse() + Math.round(graphBytes * 1.6), perHour: 50 } }), c = browser(tight.base);
+  await signIn(c, tight, 'github', 44);
+  const first = await publish(c, {}); assert.equal(first.status, 201);
+  assert.equal((await publish(c, { seed: 2 })).status, 503, 'the second would go over the limit');
+  await c.go('/g/' + (await first.json()).id + '/delete', { method: 'POST' });
+  assert.equal((await publish(c, { seed: 3 })).status, 201, 'the space the deleted graph used is free again');
+});
+
+test('one account cannot use more than its share of space', async (t) => {
+  const s = await site(t, { limits: { bytesPerUser: 500_000 } }), b = browser(s.base);
+  await signIn(b, s, 'github', 45);
+  assert.equal((await publish(b, {})).status, 201); assert.equal((await publish(b, {})).status, 409);
 });
 
 test('a graph that was not listed stays out of the gallery', async (t) => {

@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { PROVIDERS, seal, unseal, readCookies, cookie, randomId, accountHash, begin, finish } from './auth.mjs';
 import { toPng, cardSvg, count } from './picture.mjs';
+import { draw, TooSlow } from './draw.mjs';
 import * as pages from './pages.mjs';
 
 const require = createRequire(import.meta.url);
@@ -24,7 +25,11 @@ export const LIMITS = {
   bodyBytes: 1_500_000,   // the counts of a 10,000-agent graph are about 1.1 MB
   maxAgents: 10_000,
   perUser: 20,
-  perHour: 6,
+  perHour: 6,             // attempts, so deleting a graph does not buy another go
+  bytesPerUser: 40_000_000,
+  drawMs: 15_000,         // a graph that takes longer than this to draw is refused (the sample takes a tenth of a second)
+  svgBytes: 5_000_000,
+  atOnce: 2,              // graphs being drawn, or study numbers being read, at the same moment
   studyPerDay: 400,       // across everyone: the study takes no sign-in, so this is what stops a flood
   diskBytes: 800_000_000, // stop taking new graphs and numbers before the 1 GB disk fills; raise it with the disk
   labelChars: 80,
@@ -157,7 +162,7 @@ export function createApp(config) {
 
   /* ---------- what a browser may send ---------- */
   async function readGraph(req) {
-    if (diskUsed() >= limits.diskBytes) throw new Refusal(503, 'The site is full for now. Please try again another day.');
+    if (diskUsed() >= limits.diskBytes) throw full();
     let body;
     try { body = JSON.parse((await readBody(req, limits.bodyBytes)).toString('utf8')); } catch (err) { throw err instanceof Refusal ? err : new Refusal(400, 'That was not a graph.'); }
     if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object' || !Array.isArray(body.data.agents)) throw new Refusal(400, 'That was not a graph.');
@@ -174,42 +179,79 @@ export function createApp(config) {
     for (const list of [data.links, data.human, data.auto]) list.forEach((x) => { x.n = cap(x.n); });
     return data;
   }
-  function diskUsed() {
-    return [config.dbFile, config.dbFile + '-wal'].reduce((sum, f) => sum + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0);
+  /* Bytes in use inside the database, not the size of its file: deleting a graph frees its pages for
+   * the next one, though the file itself does not shrink. */
+  const diskUsed = () => store.bytesInUse();
+  const full = () => new Refusal(503, 'The site is full for now. Please try again another day.');
+  /* Only a few heavy requests at a time, and the rest are told to come back, so that a burst cannot
+   * pile up work or slip several requests past a limit that each of them checked before any had finished. */
+  let working = 0;
+  async function oneOfFew(job) {
+    if (working >= limits.atOnce) throw new Refusal(503, 'The site is busy. Please try again in a moment.');
+    working++;
+    try { return await job(); } finally { working--; }
   }
 
   /* ---------- the study: numbers only, from anyone, tied to no one ---------- */
   async function addToStudy(req, res) {
     const today = new Date(now()).toISOString().slice(0, 10);
-    if (store.studyOn(today) >= limits.studyPerDay) throw new Refusal(429, 'The study has taken all it can for today. Please try again tomorrow.');
-    const data = JSON.stringify(cleaned((await readGraph(req)).data, false));   // names are left out whatever was sent
+    const enough = () => { if (store.studyOn(today) >= limits.studyPerDay) throw new Refusal(429, 'The study has taken all it can for today. Please try again tomorrow.'); };
+    enough();
+    const sent = await oneOfFew(() => readGraph(req));
+    const data = JSON.stringify(cleaned(sent.data, false));   // names are left out whatever was sent
     const id = randomId(12), digest = crypto.createHash('sha256').update(data).digest('hex');
+    // nothing below waits, so the limits are checked and the row written as one step
+    enough();
+    if (diskUsed() + data.length >= limits.diskBytes) throw full();
     const added = store.addStudy({ id, created: today, digest, data });
     json(res, added ? 201 : 200, added ? { added: true, remove: origin + '/study/' + id } : { added: false });
   }
 
   /* ---------- publishing ---------- */
+  const attempts = new Map();   // user id -> times of this hour's attempts; kept in memory, never written down
+  const publishing = new Set();   // user ids with a graph being drawn right now
+  function allowed(userId) {
+    if (store.countByUser(userId) >= limits.perUser) throw new Refusal(409, 'You have reached the limit of ' + limits.perUser + ' graphs. Delete one to publish another.');
+    if (store.bytesByUser(userId) >= limits.bytesPerUser) throw new Refusal(409, 'Your graphs have used the space each account gets. Delete one to publish another.');
+  }
   async function publish(req, res, ctx) {
     if (!ctx.user) throw new Refusal(401, 'Sign in to publish.');
-    if (store.countByUser(ctx.user.id) >= limits.perUser) throw new Refusal(409, 'You have reached the limit of ' + limits.perUser + ' graphs. Delete one to publish another.');
-    if (store.countSince(ctx.user.id, new Date(now() - 3600_000).toISOString()) >= limits.perHour) throw new Refusal(429, 'That is a lot of graphs in one hour. Try again later.');
-    const body = await readGraph(req);
-    const showNames = body.names === true, data = cleaned(body.data, showNames);
-    const options = {
-      title: String(body.title == null ? '' : body.title).replace(/\s+/g, ' ').trim().slice(0, limits.titleChars),
-      seed: Math.min(1e6, Math.max(1, Math.round(+body.seed) || 7)),
-      colorBy: body.colorBy === 'model' ? 'model' : null,
-    };
-    const pic = Swarm.render(data, { anonymize: !showNames, title: options.title || undefined, seed: options.seed, colorBy: options.colorBy || undefined });
-    const s = pic.stats;
-    const graph = {
-      id: randomId(8), userId: ctx.user.id, created: new Date(now()).toISOString(), listed: body.listed === true, names: showNames,
-      options: JSON.stringify(options), data: JSON.stringify(data), headline: pic.title,
-      summary: count(s.agents, 'agent') + ', ' + count(s.a2a, 'message') + ' between agents, ' + count(s.human, 'prompt') + ' typed' + (s.models ? ', ' + count(s.models, 'model') : ''),
-      svg: pic.svg, png: await toPng(pic.svg, 2400), card: await toPng(cardSvg(pic, new URL(origin).host), 1200),
-    };
-    store.addGraph(graph);
-    json(res, 201, { id: graph.id, url: origin + '/g/' + graph.id });
+    const userId = ctx.user.id, hourAgo = now() - 3600_000;
+    allowed(userId);
+    const recent = (attempts.get(userId) || []).filter((t) => t > hourAgo);
+    if (recent.length >= limits.perHour) throw new Refusal(429, 'That is a lot of graphs in one hour. Try again later.');
+    if (publishing.has(userId)) throw new Refusal(429, 'Your last graph is still being published. Wait for it to finish.');
+    attempts.set(userId, recent.concat(now()));
+    for (const [id, times] of attempts) if (!times.some((t) => t > hourAgo)) attempts.delete(id);
+    publishing.add(userId);
+    try {
+      const graph = await oneOfFew(async () => {
+        const body = await readGraph(req);
+        const showNames = body.names === true, data = cleaned(body.data, showNames);
+        const options = {
+          title: String(body.title == null ? '' : body.title).replace(/\s+/g, ' ').trim().slice(0, limits.titleChars),
+          seed: Math.min(1e6, Math.max(1, Math.round(+body.seed) || 7)),
+          colorBy: body.colorBy === 'model' ? 'model' : null,
+        };
+        let pic;
+        try { pic = await draw(data, { anonymize: !showNames, title: options.title || undefined, seed: options.seed, colorBy: options.colorBy || undefined }, limits.drawMs); }
+        catch (err) { if (err instanceof TooSlow) throw new Refusal(422, 'That graph takes too long to draw here. Try a shorter period.'); throw err; }
+        if (pic.svg.length > limits.svgBytes) throw new Refusal(413, 'That graph makes too large a picture for this site. Try a shorter period.');
+        const s = pic.stats;
+        return {
+          id: randomId(8), userId, created: new Date(now()).toISOString(), listed: body.listed === true, names: showNames,
+          options: JSON.stringify(options), data: JSON.stringify(data), headline: pic.title,
+          summary: count(s.agents, 'agent') + ', ' + count(s.a2a, 'message') + ' between agents, ' + count(s.human, 'prompt') + ' typed' + (s.models ? ', ' + count(s.models, 'model') : ''),
+          svg: pic.svg, png: await toPng(pic.svg, 2400), card: await toPng(cardSvg(pic, new URL(origin).host), 1200),
+        };
+      });
+      // nothing below waits, so the limits are checked again and the row written as one step
+      if (!store.userById(userId)) throw new Refusal(401, 'Sign in to publish.');
+      allowed(userId);
+      if (diskUsed() + graph.data.length + graph.svg.length + graph.png.length + graph.card.length >= limits.diskBytes) throw full();
+      store.addGraph(graph);
+      json(res, 201, { id: graph.id, url: origin + '/g/' + graph.id });
+    } finally { publishing.delete(userId); }
   }
 
   function removeGraph(res, ctx, id) {

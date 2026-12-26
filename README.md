@@ -127,6 +127,7 @@ Not stored anywhere: your name, email, picture or username; any access token; yo
 - **Sign-in does only what a static page cannot.** Making a graph needs no account, so it asks for none. Publishing needs an owner, so that a graph can be deleted by the person who made it and by nobody else.
 - **The server draws the pictures.** A published picture is always what `swarm.js` draws from the stored counts. The site never hosts an uploaded image.
 - **The study is a button, not a default.** The tool's claim is that nothing leaves your computer unless you say so. Collecting anything automatically would end that claim, however harmless the data.
+- **A graph cannot stall the site.** Layout is a simulation, and a graph can be built to make it run for minutes. The server draws each published graph in a worker thread with a time limit, takes on only a couple at once, and counts attempts per account, so one crafted request costs its sender a refusal and nobody else anything.
 - **No framework and one dependency.** The server is Node's own `http`, `crypto` and `sqlite` modules. OAuth is written out in `hosted/src/auth.mjs` (about 120 lines) so that every request made on a visitor's behalf can be read in one place. The one dependency, `@resvg/resvg-js`, turns SVG into PNG.
 - **The static page is untouched.** The hosted page cuts the tool's markup out of `index.html` and serves `swarm.js` and `app.js` as they are, so the two cannot drift apart, and the static page keeps its `connect-src 'none'`.
 
@@ -194,7 +195,7 @@ node sample/make-sample.mjs   # rebuild the made-up sample
 cd hosted && npm install && npm test   # the hosted site, against a stand-in for GitHub and Google
 ```
 
-Files: `swarm.js` (reader, layout and drawing), `app.js` and `index.html` (the page), `cli.mjs` (command line), `hosted/` (the hosted site: `src/app.mjs` routes, `src/auth.mjs` sign-in, `src/store.mjs` storage, `src/pages.mjs` pages, `src/picture.mjs` PNG pictures, `public/publish.js` the two buttons).
+Files: `swarm.js` (reader, layout and drawing), `app.js` and `index.html` (the page), `cli.mjs` (command line), `hosted/` (the hosted site: `src/app.mjs` routes, `src/auth.mjs` sign-in, `src/store.mjs` storage, `src/pages.mjs` pages, `src/draw.mjs` and `src/picture.mjs` the pictures, `public/publish.js` the two buttons).
 
 ## Credit
 
