@@ -41,6 +41,8 @@ const app = createApp({
 if (!fontsWork()) { console.error('no font was found: published pictures would have no text'); process.exit(1); }
 
 const server = http.createServer(app.handle);
+server.headersTimeout = 15_000;   // a request that dawdles is dropped, so idle connections cannot pile up
+server.requestTimeout = 30_000;
 server.listen(+env.PORT || 8080, () => {
   console.log('agent-swarm-graph is serving ' + app.origin + ' (sign-in: ' + (app.providers.join(', ') || 'off') + ')');
 });

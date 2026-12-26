@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { PROVIDERS, seal, unseal, readCookies, cookie, randomId, accountHash, begin, finish } from './auth.mjs';
 import { toPng, cardSvg, count } from './picture.mjs';
-import { draw, TooSlow } from './draw.mjs';
+import { draw, TooSlow, TooLarge } from './draw.mjs';
 import * as pages from './pages.mjs';
 
 const require = createRequire(import.meta.url);
@@ -29,7 +29,9 @@ export const LIMITS = {
   bytesPerUser: 40_000_000,
   drawMs: 15_000,         // a graph that takes longer than this to draw is refused (the sample takes a tenth of a second)
   svgBytes: 5_000_000,
-  atOnce: 2,              // graphs being drawn, or study numbers being read, at the same moment
+  atOnce: 2,              // graphs being drawn at the same moment
+  uploadMs: 10_000,       // a graph's counts must arrive within this, start to finish
+  uploadsAtOnce: 16,
   studyPerDay: 400,       // across everyone: the study takes no sign-in, so this is what stops a flood
   diskBytes: 800_000_000, // stop taking new graphs and numbers before the 1 GB disk fills; raise it with the disk
   labelChars: 80,
@@ -94,8 +96,9 @@ export function createApp(config) {
 
   /* ---------- answers ---------- */
   function send(res, status, type, body, extra) {
-    res.writeHead(status, Object.assign({ 'content-type': type, 'cache-control': 'no-store' }, HEADERS, secure ? { 'strict-transport-security': 'max-age=31536000' } : {}, extra));
-    res.end(body);
+    const hangUp = res.req && res.req.hangUp;
+    res.writeHead(status, Object.assign({ 'content-type': type, 'cache-control': 'no-store' }, HEADERS, secure ? { 'strict-transport-security': 'max-age=31536000' } : {}, hangUp ? { connection: 'close' } : {}, extra));
+    res.end(body, hangUp ? () => res.req.destroy() : undefined);
   }
   const page = (res, status, body, extra) => send(res, status, 'text/html; charset=utf-8', body, extra);
   const json = (res, status, body) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(body));
@@ -123,14 +126,24 @@ export function createApp(config) {
     if (from && from !== 'null') return from === origin;
     return req.headers['sec-fetch-site'] === 'same-origin';
   }
+  /* An upload has a size limit, a time limit and a limit on how many are under way, so that slow or
+   * numerous senders cannot hold the server's memory or attention. */
+  let uploads = 0;
   function readBody(req, max) {
+    const tooBig = () => new Refusal(413, 'That graph is too large for this site.');
+    if (+req.headers['content-length'] > max) { req.resume(); return Promise.reject(tooBig()); }
+    if (uploads >= limits.uploadsAtOnce) { req.resume(); return Promise.reject(new Refusal(503, 'The site is busy. Please try again in a moment.')); }
+    uploads++;
     return new Promise((resolve, reject) => {
-      if (+req.headers['content-length'] > max) { req.resume(); return reject(new Refusal(413, 'That graph is too large to publish.')); }
       const chunks = []; let size = 0;
-      req.on('data', (c) => { size += c.length; if (size > max) { req.destroy(); reject(new Refusal(413, 'That graph is too large to publish.')); } else chunks.push(c); });
+      // a refused upload is answered first and its connection closed straight after (see send)
+      const refuse = (why) => { req.hangUp = true; req.removeAllListeners('data'); reject(why); };
+      const timer = setTimeout(() => refuse(new Refusal(408, 'That took too long to arrive.')), limits.uploadMs);
+      req.on('data', (c) => { size += c.length; if (size > max) refuse(tooBig()); else chunks.push(c); });
       req.on('end', () => resolve(Buffer.concat(chunks)));
       req.on('error', reject);
-    });
+      req.on('close', () => { clearTimeout(timer); reject(new Refusal(400, 'The upload stopped part way.')); });   // a no-op if it finished
+    }).finally(() => { uploads--; });
   }
 
   /* ---------- sign-in ---------- */
@@ -183,8 +196,7 @@ export function createApp(config) {
    * the next one, though the file itself does not shrink. */
   const diskUsed = () => store.bytesInUse();
   const full = () => new Refusal(503, 'The site is full for now. Please try again another day.');
-  /* Only a few heavy requests at a time, and the rest are told to come back, so that a burst cannot
-   * pile up work or slip several requests past a limit that each of them checked before any had finished. */
+  /* Only a few graphs are drawn at a time, and the rest are told to come back, so a burst cannot pile up work. */
   let working = 0;
   async function oneOfFew(job) {
     if (working >= limits.atOnce) throw new Refusal(503, 'The site is busy. Please try again in a moment.');
@@ -197,8 +209,7 @@ export function createApp(config) {
     const today = new Date(now()).toISOString().slice(0, 10);
     const enough = () => { if (store.studyOn(today) >= limits.studyPerDay) throw new Refusal(429, 'The study has taken all it can for today. Please try again tomorrow.'); };
     enough();
-    const sent = await oneOfFew(() => readGraph(req));
-    const data = JSON.stringify(cleaned(sent.data, false));   // names are left out whatever was sent
+    const data = JSON.stringify(cleaned((await readGraph(req)).data, false));   // names are left out whatever was sent
     const id = randomId(12), digest = crypto.createHash('sha256').update(data).digest('hex');
     // nothing below waits, so the limits are checked and the row written as one step
     enough();
@@ -208,50 +219,54 @@ export function createApp(config) {
   }
 
   /* ---------- publishing ---------- */
-  const attempts = new Map();   // user id -> times of this hour's attempts; kept in memory, never written down
-  const publishing = new Set();   // user ids with a graph being drawn right now
+  /* Both are keyed by the account's hash, not its id on this site, so deleting an account and signing
+   * in again does not start a fresh count. They live in memory for an hour and are never written down. */
+  const attempts = new Map();     // account hash -> times of this hour's attempts
+  const publishing = new Set();   // account hashes with a graph being published right now
   function allowed(userId) {
     if (store.countByUser(userId) >= limits.perUser) throw new Refusal(409, 'You have reached the limit of ' + limits.perUser + ' graphs. Delete one to publish another.');
     if (store.bytesByUser(userId) >= limits.bytesPerUser) throw new Refusal(409, 'Your graphs have used the space each account gets. Delete one to publish another.');
   }
   async function publish(req, res, ctx) {
     if (!ctx.user) throw new Refusal(401, 'Sign in to publish.');
-    const userId = ctx.user.id, hourAgo = now() - 3600_000;
-    allowed(userId);
-    const recent = (attempts.get(userId) || []).filter((t) => t > hourAgo);
-    if (recent.length >= limits.perHour) throw new Refusal(429, 'That is a lot of graphs in one hour. Try again later.');
-    if (publishing.has(userId)) throw new Refusal(429, 'Your last graph is still being published. Wait for it to finish.');
-    attempts.set(userId, recent.concat(now()));
-    for (const [id, times] of attempts) if (!times.some((t) => t > hourAgo)) attempts.delete(id);
-    publishing.add(userId);
+    const userId = ctx.user.id, who = ctx.user.account_hash, hourAgo = now() - 3600_000;
+    const thisHour = () => (attempts.get(who) || []).filter((t) => t > hourAgo);
+    const tooMany = () => { if (thisHour().length >= limits.perHour) throw new Refusal(429, 'That is a lot of graphs in one hour. Try again later.'); };
+    allowed(userId); tooMany();
+    if (publishing.has(who)) throw new Refusal(429, 'Your last graph is still being published. Wait for it to finish.');
+    publishing.add(who);
     try {
-      const graph = await oneOfFew(async () => {
-        const body = await readGraph(req);
-        const showNames = body.names === true, data = cleaned(body.data, showNames);
-        const options = {
-          title: String(body.title == null ? '' : body.title).replace(/\s+/g, ' ').trim().slice(0, limits.titleChars),
-          seed: Math.min(1e6, Math.max(1, Math.round(+body.seed) || 7)),
-          colorBy: body.colorBy === 'model' ? 'model' : null,
-        };
-        let pic;
-        try { pic = await draw(data, { anonymize: !showNames, title: options.title || undefined, seed: options.seed, colorBy: options.colorBy || undefined }, limits.drawMs); }
-        catch (err) { if (err instanceof TooSlow) throw new Refusal(422, 'That graph takes too long to draw here. Try a shorter period.'); throw err; }
-        if (pic.svg.length > limits.svgBytes) throw new Refusal(413, 'That graph makes too large a picture for this site. Try a shorter period.');
-        const s = pic.stats;
-        return {
-          id: randomId(8), userId, created: new Date(now()).toISOString(), listed: body.listed === true, names: showNames,
-          options: JSON.stringify(options), data: JSON.stringify(data), headline: pic.title,
-          summary: count(s.agents, 'agent') + ', ' + count(s.a2a, 'message') + ' between agents, ' + count(s.human, 'prompt') + ' typed' + (s.models ? ', ' + count(s.models, 'model') : ''),
-          svg: pic.svg, png: await toPng(pic.svg, 2400), card: await toPng(cardSvg(pic, new URL(origin).host), 1200),
-        };
+      const body = await readGraph(req);
+      const showNames = body.names === true, data = cleaned(body.data, showNames);
+      const options = {
+        title: String(body.title == null ? '' : body.title).replace(/\s+/g, ' ').trim().slice(0, limits.titleChars),
+        seed: Math.min(1e6, Math.max(1, Math.round(+body.seed) || 7)),
+        colorBy: body.colorBy === 'model' ? 'model' : null,
+      };
+      const pic = await oneOfFew(() => {
+        attempts.set(who, thisHour().concat(now()));   // counted once drawing starts: that is the costly part
+        for (const [key, times] of attempts) if (!times.some((t) => t > hourAgo)) attempts.delete(key);
+        return draw({ data, svgBytes: limits.svgBytes, site: new URL(origin).host,
+          options: { anonymize: !showNames, title: options.title || undefined, seed: options.seed, colorBy: options.colorBy || undefined } }, limits.drawMs);
+      }).catch((err) => {
+        if (err instanceof TooSlow) throw new Refusal(422, 'That graph takes too long to draw here. Try a shorter period.');
+        if (err instanceof TooLarge) throw new Refusal(413, 'That graph makes too large a picture for this site. Try a shorter period.');
+        throw err;
       });
+      const s = pic.stats;
+      const graph = {
+        id: randomId(8), userId, created: new Date(now()).toISOString(), listed: body.listed === true, names: showNames,
+        options: JSON.stringify(options), data: JSON.stringify(data), headline: pic.title,
+        summary: count(s.agents, 'agent') + ', ' + count(s.a2a, 'message') + ' between agents, ' + count(s.human, 'prompt') + ' typed' + (s.models ? ', ' + count(s.models, 'model') : ''),
+        svg: pic.svg, png: pic.png, card: pic.card,
+      };
       // nothing below waits, so the limits are checked again and the row written as one step
       if (!store.userById(userId)) throw new Refusal(401, 'Sign in to publish.');
       allowed(userId);
       if (diskUsed() + graph.data.length + graph.svg.length + graph.png.length + graph.card.length >= limits.diskBytes) throw full();
       store.addGraph(graph);
       json(res, 201, { id: graph.id, url: origin + '/g/' + graph.id });
-    } finally { publishing.delete(userId); }
+    } finally { publishing.delete(who); }
   }
 
   function removeGraph(res, ctx, id) {
@@ -274,7 +289,7 @@ export function createApp(config) {
       if (where === '/healthz') return send(res, 200, 'text/plain; charset=utf-8', 'ok');
       if (where === '/privacy') return page(res, 200, pages.privacy(ctx, { limits }));
       if (where === '/card.png') {
-        sampleCard = sampleCard || await toPng(cardSvg(Object.assign({}, samplePic, { title: 'A picture of your AI agents\' work' }), new URL(origin).host), 1200);
+        sampleCard = sampleCard || toPng(cardSvg(Object.assign({}, samplePic, { title: 'A picture of your AI agents\' work' }), new URL(origin).host), 1200);
         return cached(req, res, 'image/png', sampleCard, '"sample-' + Swarm.version + '"');
       }
       if (where === '/gallery') {

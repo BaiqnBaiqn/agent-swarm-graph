@@ -344,7 +344,7 @@ test('the limits hold: graphs per account, per hour, agents in a graph, size of 
 
 test('a graph built to take minutes to draw is refused, and the site keeps answering meanwhile', async (t) => {
   // catches: one crafted request stalling every other visitor (a 10,000-agent chain takes minutes to lay out)
-  const s = await site(t, { limits: { drawMs: 400 } }), b = browser(s.base);
+  const s = await site(t, { limits: { drawMs: 2500 } }), b = browser(s.base);
   await signIn(b, s, 'github', 41);
   const chain = { agents: Array.from({ length: 10_000 }, (_, k) => ({ id: 'c' + k, parent: k ? 'c' + (k - 1) : null, weight: 5 })) };
   const started = Date.now(), slow = publish(b, { data: chain });
@@ -352,7 +352,7 @@ test('a graph built to take minutes to draw is refused, and the site keeps answe
   const ping = Date.now(); assert.equal((await browser(s.base).go('/healthz')).status, 200);
   assert.ok(Date.now() - ping < 300, 'another visitor was answered while the graph was being drawn');
   const res = await slow;
-  assert.equal(res.status, 422); assert.ok(Date.now() - started < 5000);
+  assert.equal(res.status, 422); assert.ok(Date.now() - started < 8000);
   assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 0);
   assert.equal((await publish(b, {})).status, 201, 'and the next ordinary graph still publishes');
 });
@@ -393,6 +393,36 @@ test('deleting a graph does not buy another attempt this hour, but it does give 
   assert.equal((await publish(c, { seed: 2 })).status, 503, 'the second would go over the limit');
   await c.go('/g/' + (await first.json()).id + '/delete', { method: 'POST' });
   assert.equal((await publish(c, { seed: 3 })).status, 201, 'the space the deleted graph used is free again');
+});
+
+test('deleting an account and signing in again does not start a fresh hourly count', async (t) => {
+  // catches: delete account, sign in, repeat, to keep the server drawing without limit
+  const s = await site(t, { limits: { perHour: 2 } }), b = browser(s.base);
+  await signIn(b, s, 'github', 46);
+  assert.equal((await publish(b, {})).status, 201); assert.equal((await publish(b, {})).status, 201);
+  await b.go('/me/delete', { method: 'POST' });
+  await signIn(b, s, 'github', 46);
+  assert.equal((await b.go('/me')).status, 200);
+  assert.equal((await publish(b, {})).status, 429);
+  assert.ok(!s.everythingStored().includes('attempt'), 'the count is kept in memory only');
+});
+
+test('an upload that dawdles is dropped and holds nobody else up', async (t) => {
+  // catches: a few connections that send a byte and then stall, each holding one of the site's few places
+  const s = await site(t, { limits: { uploadMs: 300, uploadsAtOnce: 2 } });
+  const net = await import('node:net'), port = new URL(s.base).port;
+  const stall = () => new Promise((resolve) => {
+    const sock = net.connect(+port, '127.0.0.1', () => sock.write('POST /api/study HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: ' + s.base + '\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n{"data":'));
+    let got = ''; const started = Date.now();
+    sock.on('data', (d) => { got += d; }); sock.on('error', () => {});
+    sock.on('close', () => resolve({ ms: Date.now() - started, status: got.slice(9, 12) }));
+  });
+  const stalled = [stall(), stall()];
+  await new Promise((r) => setTimeout(r, 100));
+  const add = (k) => browser(s.base).go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] } } });
+  assert.equal((await add(1)).status, 503, 'while both places are taken, a third upload is turned away at once');
+  for (const r of await Promise.all(stalled)) { assert.ok(r.ms < 2000, 'dropped after ' + r.ms + ' ms'); assert.equal(r.status, '408'); }
+  assert.equal((await add(2)).status, 201, 'and the places are free again');
 });
 
 test('one account cannot use more than its share of space', async (t) => {

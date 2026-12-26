@@ -2,17 +2,21 @@
  * the stored counts, so a published picture can only ever be what swarm.js draws: nobody can upload an
  * image of their own. */
 import fs from 'node:fs';
-import { renderAsync, Resvg } from '@resvg/resvg-js';
+import { Resvg } from '@resvg/resvg-js';
 
 const FONT = "Inter, 'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', sans-serif";
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/* On Linux the renderer does not find fonts by itself, so it is told where they are. */
-const FONTS = { loadSystemFonts: true, fontDirs: ['/usr/share/fonts', '/usr/local/share/fonts'].filter((d) => fs.existsSync(d)), defaultFontFamily: 'Inter' };
+/* The renderer is told exactly where its fonts are. On Linux it does not find them by itself, and
+ * letting it scan every font on the machine costs seconds each time a picture is drawn. */
+const here = (list) => list.filter((f) => fs.existsSync(f));
+const dirs = here(['/usr/share/fonts', '/usr/local/share/fonts']);
+const files = dirs.length ? [] : here(['/System/Library/Fonts/Helvetica.ttc', '/System/Library/Fonts/HelveticaNeue.ttc', 'C:\\Windows\\Fonts\\arial.ttf']);
+const FONTS = { loadSystemFonts: !dirs.length && !files.length, fontDirs: dirs, fontFiles: files, defaultFontFamily: 'Inter' };
 
-export async function toPng(svg, widthPx) {
-  const image = await renderAsync(svg, { fitTo: { mode: 'width', value: widthPx }, background: '#ffffff', font: FONTS });
-  return image.asPng();
+/* Runs to the end once started, so pictures of graphs that visitors sent are made in draw.mjs's worker. */
+export function toPng(svg, widthPx) {
+  return new Resvg(svg, { fitTo: { mode: 'width', value: widthPx }, background: '#ffffff', font: FONTS }).render().asPng();
 }
 
 /* False if text would be left out of every picture because no font can be found. */

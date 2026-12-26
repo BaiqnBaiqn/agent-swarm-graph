@@ -39,8 +39,8 @@ export function openStore(file) {
   db.exec(SCHEMA);
   const q = (sql) => db.prepare(sql);
   const sql = {
-    userById: q('SELECT id, provider, created FROM users WHERE id = ?'),
-    userByHash: q('SELECT id, provider, created FROM users WHERE account_hash = ?'),
+    userById: q('SELECT id, provider, created, account_hash FROM users WHERE id = ?'),
+    userByHash: q('SELECT id, provider, created, account_hash FROM users WHERE account_hash = ?'),
     addUser: q('INSERT INTO users (id, provider, account_hash, created) VALUES (?, ?, ?, ?)'),
     dropUser: q('DELETE FROM users WHERE id = ?'),
     addGraph: q('INSERT INTO graphs (id, user_id, created, listed, names, options, data, headline, summary, svg, png, card) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
