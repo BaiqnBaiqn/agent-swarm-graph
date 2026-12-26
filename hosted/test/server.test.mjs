@@ -243,7 +243,7 @@ test('a published graph opens for a visitor who is not signed in, with the pictu
   const seen = Swarm.render(sample, { anonymize: true, title: 'My December', seed: 12, colorBy: 'model' }).svg;
   assert.equal(await (await visitor.go('/g/' + id + '/graph.svg')).text(), seen);
   assert.deepEqual(pngSize(Buffer.from(await (await visitor.go('/g/' + id + '/card.png')).arrayBuffer())), { png: true, width: 1200, height: 630 });
-  assert.equal(pngSize(Buffer.from(await (await visitor.go('/g/' + id + '/graph.png')).arrayBuffer())).width, 2400);
+  assert.equal(pngSize(Buffer.from(await (await visitor.go('/g/' + id + '/graph.png')).arrayBuffer())).width, 2000);
   const counts = await (await visitor.go('/g/' + id + '/counts.json')).json();
   assert.equal(Swarm.render(counts, {}).stats.agents, sample.agents.length, 'the counts file opens in the tool again');
   assert.ok((await (await visitor.go('/gallery')).text()).includes('/g/' + id));
@@ -355,6 +355,11 @@ test('a graph built to take minutes to draw is refused, and the site keeps answe
   assert.equal(res.status, 422); assert.ok(Date.now() - started < 8000);
   assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 0);
   assert.equal((await publish(b, {})).status, 201, 'and the next ordinary graph still publishes');
+  // the same for a graph that is quick to lay out but slow to turn into a PNG, which is native code that only a kill stops
+  const dense = { agents: Array.from({ length: 1200 }, (_, k) => ({ id: 'r' + k, weight: 1 + k % 500 })), human: Array.from({ length: 1200 }, (_, k) => ({ to: 'r' + k, n: 1e7 })) };
+  const again = Date.now();
+  assert.equal((await publish(b, { data: dense })).status, 422);
+  assert.ok(Date.now() - again < 6000, 'stopped at the limit, not when the renderer felt like finishing');
 });
 
 test('requests sent at the same moment cannot slip past a limit together', async (t) => {

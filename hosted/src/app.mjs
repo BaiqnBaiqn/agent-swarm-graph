@@ -27,7 +27,7 @@ export const LIMITS = {
   perUser: 20,
   perHour: 6,             // attempts, so deleting a graph does not buy another go
   bytesPerUser: 40_000_000,
-  drawMs: 15_000,         // a graph that takes longer than this to draw is refused (the sample takes a tenth of a second)
+  drawMs: 30_000,         // a graph that takes longer than this to draw is refused (the sample takes about a second, 6,000 agents about six)
   svgBytes: 5_000_000,
   atOnce: 2,              // graphs being drawn at the same moment
   uploadMs: 10_000,       // a graph's counts must arrive within this, start to finish
