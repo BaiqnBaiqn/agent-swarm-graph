@@ -3,3 +3,4 @@ graph.svg
 graph.html
 *.local.json
 .DS_Store
+hosted/data/

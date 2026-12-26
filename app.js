@@ -13,6 +13,9 @@
   }
 
   function status(text) { $('status').textContent = text || ''; }
+  /* Two hooks for a page that builds on this one (the hosted site's Publish step). Both are events inside
+   * this page: nothing is sent anywhere. "swarm:drawn" says which graph is on screen, or null for none. */
+  function announce(detail) { document.dispatchEvent(new CustomEvent('swarm:drawn', { detail: detail })); }
   function num(n) { return Math.round(n).toLocaleString('en-US'); }
 
   function dataNow() { return reader ? reader.finish({ days: state.days }) : fixed; }
@@ -21,7 +24,7 @@
     var data = dataNow();
     if (!data) return;
     if (!data.agents || !data.agents.length) {
-      $('result').hidden = true;
+      $('result').hidden = true; announce(null);
       status('No agent activity found in that period. Try a longer period, or check that you chose the "projects" folder.');
       return;
     }
@@ -34,6 +37,7 @@
     $('namewarn').hidden = sampleMode || !state.names;
     $('days').disabled = !reader;
     var s = res.stats;
+    announce({ data: data, names: showNames(), sample: sampleMode, title: state.title, seed: state.seed, byModel: state.byModel, stats: s });
     $('numbers').textContent = num(s.agents) + ' agents (' + num(s.threads) + ' threads, ' + num(s.subagents) + ' subagents), ' +
       num(s.a2a) + ' messages between agents, ' + num(s.human) + ' prompts typed' + (s.models ? ', ' + num(s.models) + (s.models === 1 ? ' model' : ' models') : '') + '.';
   }
@@ -103,7 +107,17 @@
   });
   if (location.hash === '#sample') $('sample').click();
   $('reset').addEventListener('click', function () {
-    reader = null; fixed = null; current = null; folders = 0; $('reset').hidden = true; $('result').hidden = true; ownData(); status('Cleared. Add a folder to start again.');
+    reader = null; fixed = null; current = null; folders = 0; $('reset').hidden = true; $('result').hidden = true; ownData(); announce(null); status('Cleared. Add a folder to start again.');
+  });
+  /* "swarm:load" puts back a graph this page drew earlier (the hosted site uses it after a sign-in round trip). */
+  document.addEventListener('swarm:load', function (e) {
+    var d = e.detail;
+    if (!d || !d.data) return;
+    fixed = d.data; reader = null; folders = 0; $('reset').hidden = true; ownData();
+    state.names = !!d.names; $('names').checked = state.names;
+    state.title = String(d.title || '').slice(0, 120); $('title').value = state.title;
+    state.seed = +d.seed || 7; state.byModel = !!d.byModel; $('bymodel').checked = state.byModel;
+    status('Your graph is back.'); draw();
   });
   $('days').addEventListener('change', function (e) { state.days = +e.target.value; draw(); });
   $('names').addEventListener('change', function (e) { if (!sampleMode) { state.names = e.target.checked; draw(); } });

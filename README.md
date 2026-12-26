@@ -8,7 +8,9 @@ Draw a network map of your AI agent activity: every agent that worked for you, w
 
 ## Use it
 
-**In the browser:** open <https://baiqnbaiqn.github.io/agent-swarm-graph/>, add your session folders, and download the picture. Add one folder per tool and per account; they add up into one picture.
+**In the browser:** open <https://agent-swarm-graph.up.railway.app>, add your session folders, and download the picture. Add one folder per tool and per account; they add up into one picture. Signing in there is optional and is only for publishing a finished graph to a public link; see [The hosted site](#the-hosted-site).
+
+**With no server at all:** <https://baiqnbaiqn.github.io/agent-swarm-graph/> is the same tool as static files. It has no sign-in and cannot send anything anywhere.
 
 **On the command line** (Node 18 or newer, no install step, no dependencies):
 
@@ -55,13 +57,88 @@ The web page cannot read T3 Code's records, so on the page those agents appear a
 
 ## Privacy
 
-The web page exists only to make this easier to use. It gives the author nothing: no account, no upload, no analytics.
+Your session files are read on your own computer, by the command line or by your browser, and are never uploaded. That holds for both pages. This section is about the static page and the command line, which send nothing at all. The hosted site can send a finished graph's counts when you press a button for it; exactly what, and what it stores, is under [The hosted site](#the-hosted-site).
 
-- **Nothing is uploaded.** The page is static files. Your browser reads your sessions and draws the picture on your own computer.
-- **The page does not send data.** Its Content-Security-Policy is `default-src 'none'; connect-src 'none'`, so the browser blocks background requests (fetch, XHR, WebSocket, beacons), remote images, form posts and scripts from outside the folder. A policy like this cannot stop a page from navigating to another address, so the second half of the guarantee is the code itself: it contains no network calls and no navigation, and a test fails if either is added (`test/test.mjs`, "no code path can send data anywhere").
+- **Nothing is uploaded.** The static page is files and nothing else. Your browser reads your sessions and draws the picture on your own computer. It gives the author nothing: no account, no upload, no analytics.
+- **The static page does not send data.** Its Content-Security-Policy is `default-src 'none'; connect-src 'none'`, so the browser blocks background requests (fetch, XHR, WebSocket, beacons), remote images, form posts and scripts from outside the folder. A policy like this cannot stop a page from navigating to another address, so the second half of the guarantee is the code itself: it contains no network calls and no navigation, and a test fails if either is added (`test/test.mjs`, "no code path can send data anywhere").
 - **Counts, plus a few names.** The reader counts turns and messages, in every folder you give it. It also keeps each agent's model id, session titles, the short description of each subagent's task, and the last part of each project folder's name (a home folder becomes "Home"). Model names are shown in the picture even with names hidden; `--no-models` leaves them out. Only the last part of a path-like model id is kept, so a cloud deployment id does not carry its account number along. It does not keep message bodies, tool output, full paths, or session and tool ids. A test feeds it a marker secret and checks the marker is gone from the result.
 - **Names are hidden by default, everywhere.** On the page and on the command line, for every source, projects are drawn as "Project 1", "Project 2" and threads get no labels until you turn names on (`--names`). The saved counts file follows the same setting and has its ids renumbered. A session title can repeat the first words of a prompt, so with names on, read every label before you post the picture.
 - **You can check all of this.** Turn off your network after the page loads and it still works, or skip the page and use the command line.
+
+## The hosted site
+
+<https://agent-swarm-graph.up.railway.app> is the same tool with a small server behind it (`hosted/`). The graph is still made in your browser by the same `swarm.js`, and session files are still never uploaded. The server adds three things a static page cannot do.
+
+| | What it is for | When anything is sent |
+|---|---|---|
+| **Publish** | Gives a finished graph its own public page, with a preview picture for posts, and optionally a place in the gallery. | Only when you press "Publish this graph". Needs sign-in. |
+| **The study** | The project collects numbers on how people use their agents. | Only when you press "Add my numbers to the study". No sign-in. |
+| **Sign-in** | So that you, and only you, can list and delete what you published. | When you choose to sign in. |
+
+### What is sent
+
+Both buttons send the output of `Swarm.clean`: the same file "Download the counts" saves. For each agent that is a number, the agent that started it, a numbered project, how many turns it took and its model id; then the message counts between agents, the prompt counts, the period, and which tools the sessions came from. It never contains prompts, replies, code or paths, because the reader never kept them.
+
+- **Publish** sends those counts plus your headline and layout choices. Project names and thread titles are included only if you turned names on. The server runs `Swarm.clean` again on what it receives, so names sent with names off are dropped before anything is stored.
+- **The study** sends those counts with names always left out, whatever the names setting says.
+
+The page's Content-Security-Policy is `default-src 'none'; connect-src 'self'`, so the browser can talk to the site itself and to nothing else. One script, `hosted/public/publish.js`, makes requests, from one function, to two addresses. A test fails if another network call appears anywhere on the page.
+
+### What is stored
+
+One SQLite file with three tables. This list is the whole of it, and a test fails if the database gains a column that is not named here.
+
+| Field | What it holds |
+|---|---|
+| `users.id` | A random id made by the site. |
+| `users.provider` | `github` or `google`. |
+| `users.account_hash` | A keyed hash (HMAC-SHA256) of your account number at that provider. Without the key, which is held only in the server's settings, it cannot be turned back into the number. |
+| `users.created` | The day you first signed in. |
+| `graphs.id` | A random id. It is the public link. |
+| `graphs.user_id` | Which user published it. Never shown. |
+| `graphs.created` | When it was published. |
+| `graphs.listed` | Whether you asked for it to be in the gallery. |
+| `graphs.names` | Whether you published it with names on. |
+| `graphs.options` | Your headline, the layout seed and the colouring. |
+| `graphs.data` | The cleaned counts. Public: anyone with the link can download them. |
+| `graphs.headline`, `graphs.summary`, `graphs.svg`, `graphs.png`, `graphs.card` | The pictures and captions, drawn on the server from `graphs.data` and `graphs.options`. Nobody can upload a picture. |
+| `study.id` | A random id. It is the link that removes the entry. |
+| `study.created` | The day it was added. |
+| `study.digest` | A hash of the entry, so the same numbers added twice are kept once. |
+| `study.data` | The cleaned counts with names left out. |
+
+Not stored anywhere: your name, email, picture or username; any access token; your IP address; anything linking a study entry to an account or to a published graph. The application writes no request log. The site runs on Railway, whose network, like any host's, logs requests (address, path, time).
+
+### Sign-in
+
+- GitHub is asked for no scope, which gives no access to repositories. Google is asked for `openid` alone, which does not include name, email or picture.
+- The server reads one value from the answer, the account number, and stores only its keyed hash. GitHub's access token is used once for that and then dropped.
+- Two cookies, both unreadable by scripts: one keeps you signed in for 30 days, one lasts ten minutes while you are at the provider. A visitor who does not sign in gets no cookie.
+
+### Deleting
+
+- A published graph: "Delete" on its page or under "My graphs". The page, the pictures and the counts are removed at once.
+- An account: "Delete my account and all my graphs" removes the user row and every graph.
+- A study entry: the link you were shown when you added it. Nothing else can find it, because nothing links it to you.
+- Copies others already made, such as a preview picture a social network keeps, are theirs to expire.
+
+### Why it is built this way
+
+- **Sign-in does only what a static page cannot.** Making a graph needs no account, so it asks for none. Publishing needs an owner, so that a graph can be deleted by the person who made it and by nobody else.
+- **The server draws the pictures.** A published picture is always what `swarm.js` draws from the stored counts. The site never hosts an uploaded image.
+- **The study is a button, not a default.** The tool's claim is that nothing leaves your computer unless you say so. Collecting anything automatically would end that claim, however harmless the data.
+- **No framework and one dependency.** The server is Node's own `http`, `crypto` and `sqlite` modules. OAuth is written out in `hosted/src/auth.mjs` (about 120 lines) so that every request made on a visitor's behalf can be read in one place. The one dependency, `@resvg/resvg-js`, turns SVG into PNG.
+- **The static page is untouched.** The hosted page cuts the tool's markup out of `index.html` and serves `swarm.js` and `app.js` as they are, so the two cannot drift apart, and the static page keeps its `connect-src 'none'`.
+
+### Run it yourself
+
+```
+cd hosted
+npm install
+PUBLIC_URL=http://localhost:8080 SESSION_SECRET=$(openssl rand -hex 32) ID_HASH_KEY=$(openssl rand -hex 32) node server.mjs
+```
+
+With no OAuth settings it serves the tool and the study button and makes no mention of publishing. Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, or the `GOOGLE_` pair, to turn sign-in on; the callback addresses are `/auth/github/callback` and `/auth/google/callback`. `hosted/server.mjs` lists every setting. `hosted/Dockerfile` is what the live site is built from.
 
 ## How it counts
 
@@ -112,11 +189,12 @@ node cli.mjs --data mine.local.json --out graph.svg --names
 ## Develop
 
 ```
-npm test                      # node --test, no dependencies
+npm test                      # the engine, the static page and the command line: node --test, no dependencies
 node sample/make-sample.mjs   # rebuild the made-up sample
+cd hosted && npm install && npm test   # the hosted site, against a stand-in for GitHub and Google
 ```
 
-Files: `swarm.js` (reader, layout and drawing), `app.js` and `index.html` (the page), `cli.mjs` (command line).
+Files: `swarm.js` (reader, layout and drawing), `app.js` and `index.html` (the page), `cli.mjs` (command line), `hosted/` (the hosted site: `src/app.mjs` routes, `src/auth.mjs` sign-in, `src/store.mjs` storage, `src/pages.mjs` pages, `src/picture.mjs` PNG pictures, `public/publish.js` the two buttons).
 
 ## Credit
 
