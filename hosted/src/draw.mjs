@@ -13,20 +13,21 @@ const CHILD = 'draw-one-graph';
 
 /* job: { data, options, svgBytes, site }. Resolves with { svg, title, stats, png, card }, and only
  * settles once the process has gone, so the caller's place is given up when the work has really stopped. */
-export function draw(job, timeoutMs) {
+export function draw(job, timeoutMs, execPath = process.execPath) {
   return new Promise((resolve, reject) => {
-    const child = fork(fileURLToPath(import.meta.url), [CHILD], { serialization: 'advanced', execArgv: ['--max-old-space-size=384'], env: {} });
-    let answer = null;
+    const child = fork(fileURLToPath(import.meta.url), [CHILD], { execPath, serialization: 'advanced', execArgv: ['--max-old-space-size=384'], env: {} });
+    let answer = null, settled = false;
+    const settle = (fn, value) => { if (!settled) { settled = true; clearTimeout(timer); fn(value); } };
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     child.on('message', (m) => { answer = m; });
-    child.on('error', () => child.kill('SIGKILL'));
+    // 'error' with no process id means it never started, and then no 'exit' will follow
+    child.on('error', (err) => { if (child.pid === undefined) settle(reject, err); else child.kill('SIGKILL'); });
     child.on('exit', () => {
-      clearTimeout(timer);
-      if (!answer) reject(new TooSlow());
-      else if (answer.tooLarge) reject(new TooLarge());
-      else resolve(Object.assign(answer, { png: Buffer.from(answer.png), card: Buffer.from(answer.card) }));
+      if (!answer) settle(reject, new TooSlow());
+      else if (answer.tooLarge) settle(reject, new TooLarge());
+      else settle(resolve, Object.assign(answer, { png: Buffer.from(answer.png), card: Buffer.from(answer.card) }));
     });
-    child.send(job, (err) => { if (err) child.kill('SIGKILL'); });
+    child.send(job, (err) => { if (err && child.pid !== undefined) child.kill('SIGKILL'); });
   });
 }
 

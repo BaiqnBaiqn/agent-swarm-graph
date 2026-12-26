@@ -13,6 +13,7 @@ import { createApp } from '../src/app.mjs';
 import { PROVIDERS, seal } from '../src/auth.mjs';
 import { SCHEMA } from '../src/store.mjs';
 import { fontsWork } from '../src/picture.mjs';
+import { draw } from '../src/draw.mjs';
 
 const require = createRequire(import.meta.url);
 const Swarm = require('../../swarm.js');
@@ -360,6 +361,13 @@ test('a graph built to take minutes to draw is refused, and the site keeps answe
   const again = Date.now();
   assert.equal((await publish(b, { data: dense })).status, 422);
   assert.ok(Date.now() - again < 6000, 'stopped at the limit, not when the renderer felt like finishing');
+});
+
+test('if the drawing process cannot be started, the request fails at once and gives its place back', async () => {
+  // catches: a failed start that never reports back, leaving one of the site's few drawing places taken for ever
+  const started = Date.now();
+  await assert.rejects(draw({ data: sample, options: {}, svgBytes: 5e6, site: 'x' }, 20_000, '/no/such/node'));
+  assert.ok(Date.now() - started < 2000);
 });
 
 test('requests sent at the same moment cannot slip past a limit together', async (t) => {
