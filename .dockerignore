@@ -1,0 +1,5 @@
+.git
+node_modules
+hosted/node_modules
+hosted/data
+*.local.json
