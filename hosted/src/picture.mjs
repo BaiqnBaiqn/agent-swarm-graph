@@ -14,7 +14,7 @@ const dirs = here(['/usr/share/fonts', '/usr/local/share/fonts']);
 const files = dirs.length ? [] : here(['/System/Library/Fonts/Helvetica.ttc', '/System/Library/Fonts/HelveticaNeue.ttc', 'C:\\Windows\\Fonts\\arial.ttf']);
 const FONTS = { loadSystemFonts: !dirs.length && !files.length, fontDirs: dirs, fontFiles: files, defaultFontFamily: 'Inter' };
 
-/* Runs to the end once started, so pictures of graphs that visitors sent are made in draw.mjs's worker. */
+/* Runs to the end once started, so pictures of graphs that visitors sent are made in draw.mjs's separate process. */
 export function toPng(svg, widthPx) {
   return new Resvg(svg, { fitTo: { mode: 'width', value: widthPx }, background: '#ffffff', font: FONTS }).render().asPng();
 }
