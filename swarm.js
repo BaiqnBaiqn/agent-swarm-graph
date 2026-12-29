@@ -514,8 +514,10 @@
   /* a round number at or above v, and how many equal steps to it give whole-number gridlines */
   function axisTop(v) {
     if (!(v > 0)) return { top: 1, steps: 1 };
-    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10 + 1e-9)), f = v / p, top = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 4 ? 4 : f <= 5 ? 5 : 10) * p;
-    return { top: top, steps: top % 4 === 0 ? 4 : top % 5 === 0 ? 5 : top % 2 === 0 ? 2 : 1 };
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10 + 1e-9)), f = v / p, top = p * 10, steps = 1;
+    [1, 2, 2.5, 3, 4, 5, 6, 8, 10].some(function (c) { if (c >= f - 1e-9 && (p >= 10 || c % 1 === 0)) { top = c * p; return true; } return false; });
+    [4, 5, 3, 2].some(function (n) { if (top % n === 0) { steps = n; return true; } return false; });
+    return { top: top, steps: steps };
   }
   /* the days as they will be drawn: one per day, or one per week when there are too many days to show */
   function buckets(daily) {
