@@ -21,10 +21,28 @@ node cli.mjs --all --out graph.svg             # Claude Code and Codex, last 30 
 node cli.mjs --t3 --out graph.svg              # everything T3 Code ran, across every account
 node cli.mjs --t3 --color model                # the same, coloured by model instead of by project
 node cli.mjs --all --dir ~/.claude-work/projects --days 90 --names
+node cli.mjs --all --charts                    # also write the four charts beside the picture
 node cli.mjs --sample --out sample.html        # the made-up sample
 ```
 
 The web page and the command line run the same file, `swarm.js`.
+
+### More than the map
+
+The same counts are also drawn as four charts, on the page under the map and with `--charts` on the command line. They show counts and model names only, never a project name or a thread title.
+
+| Chart | What it shows |
+|---|---|
+| Agents each day | How many agents took at least one turn on each day. |
+| Who steers | The share of the messages agents received that a person typed, that other agents sent, and that came from scheduled tasks, over a rolling 7 days. |
+| By model | The share of all turns each model took. |
+| Fan-out | How many threads started no subagents, 1 to 4, 5 to 9, and so on up to 100 or more. |
+
+The idea for the first, second and fourth comes from the charts of agent activity in METR's report (see [Credit](#credit)).
+
+### Codenames
+
+On the page, with names switched on, "Rename or hide names" lists every project and thread title with a box to type over. The picture, the saved files and anything published from the hosted site show what you typed. The real names stay in the page.
 
 ### What it reads
 
@@ -77,9 +95,9 @@ Your session files are read on your own computer, by the command line or by your
 
 ### What is sent
 
-Both send the output of `Swarm.clean`: the same file "Download the counts" saves. For each agent that is a number, the agent that started it, a numbered project, how many turns it took and its model id; then the message counts between agents, the prompt counts, the period, and which tools the sessions came from. It never contains prompts, replies, code or paths, because the reader never kept them.
+Both send the output of `Swarm.clean`: the same file "Download the counts" saves. For each agent that is a number, the agent that started it, a numbered project, how many turns it took and its model id; then the message counts between agents, the prompt counts, the totals for each day (agents at work, turns, and messages by who sent them), the period, and which tools the sessions came from. It never contains prompts, replies, code or paths, because the reader never kept them.
 
-- **Publish** sends those counts plus your headline and layout choices. Project names and thread titles are included only if you turned names on. The server runs `Swarm.clean` again on what it receives, so names sent with names off are dropped before anything is stored.
+- **Publish** sends those counts plus your headline and layout choices. Project names and thread titles are included only if you turned names on, and as codenames where you typed codenames over them. The server runs `Swarm.clean` again on what it receives, so names sent with names off are dropped before anything is stored.
 - **The study** sends those counts with names always left out, whatever the names setting says. A new headline or layout sends nothing. A new period or another folder changes the numbers, so they are sent again and replace the entry that tab sent before. The made-up sample is never sent.
 
 The page's Content-Security-Policy is `default-src 'none'; connect-src 'self'`, so the browser can talk to the site itself and to nothing else. One script, `hosted/public/publish.js`, makes requests, from one function, to two addresses. A test fails if another network call appears anywhere on the page.
@@ -151,6 +169,7 @@ With no OAuth settings it serves the tool and the study and makes no mention of 
 | Tan line | Notifications from background tasks and scheduled runs. |
 | Block at the top | A project. Width follows the prompts typed into it. The four largest are shown; the rest are grouped as "Other". |
 | Models line | Every model that ran an agent, with the number of agents. An agent that used several models counts under the one that took most of its turns. |
+| Charts over time | Days are counted in UTC. A message is "from other agents" when an agent sent it: a subagent's task and its result, or a prompt an orchestrator delivered. Prompts and messages that only an orchestrator's records know about carry no date, so the map can count more of them than these charts do. |
 | Colour | The agent's project. With `--color model` (or "Colour by model" on the page) it is the agent's model instead: the five most used get a colour each, the rest are grey. |
 
 Known limits:
@@ -174,11 +193,12 @@ Anything that can produce this JSON can be drawn with `node cli.mjs --data file.
              { "id": "a2", "parent": "a1", "group": "g1", "label": "Write tests", "weight": 35, "model": "gpt-6.2-sol" }],
   "links":  [{ "a": "a1", "b": "a2", "n": 2 }],
   "human":  [{ "to": "a1", "n": 12 }],
-  "auto":   [{ "to": "a1", "n": 3 }]
+  "auto":   [{ "to": "a1", "n": 3 }],
+  "daily":  [{ "day": "2026-12-24", "agents": 2, "turns": 61, "human": 4, "agent": 2, "auto": 1 }]
 }
 ```
 
-`weight` sets the circle's area, `links` are messages between agents, `human` is prompts typed, `auto` and `model` are optional. `model` is the model's id as its tool records it, from any maker.
+`weight` sets the circle's area, `links` are messages between agents, `human` is prompts typed, `auto`, `model` and `daily` are optional. `daily` holds the totals for each day (agents at work, turns, and the messages agents received from a person, from other agents and from scheduled tasks) and is what the two charts over time are drawn from. `model` is the model's id as its tool records it, from any maker.
 
 `adapters/t3code.py` exports this format from [T3 Code](https://github.com/pingdotgg/t3code)'s local records alone (read-only, titles and counts only), for Node versions too old for `--t3`:
 

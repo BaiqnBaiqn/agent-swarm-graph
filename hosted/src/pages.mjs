@@ -112,7 +112,7 @@ export function home(ctx, { sampleSvg, tool, counts }) {
     <h2>First: the study</h2>
     <p>This site is part of a study of how people use their AI agents: how many, how deep, which models, how much is typed by hand. To make a graph here you agree that its numbers are stored for that study.</p>
     <ul>
-      <li><strong>Sent and stored:</strong> for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; the message and prompt counts; the period; which tools the sessions came from.</li>
+      <li><strong>Sent and stored:</strong> for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; the message and prompt counts, in total and for each day; the period; which tools the sessions came from.</li>
       <li><strong>Never sent:</strong> your session files, project names, thread titles, prompts, replies, code or file paths. The names setting below makes no difference here.</li>
       <li><strong>When:</strong> each time a graph of your own is drawn. If you change the period or add a folder, the new numbers replace the ones this tab sent before.</li>
       <li><strong>Not linked to you.</strong> No sign-in is needed and nothing is stored about who sent them. You get a link that removes them again.</li>
@@ -161,7 +161,7 @@ ${raw(counts)}
 }
 
 /* ---------- one published graph ---------- */
-export function graphPage(ctx, g) {
+export function graphPage(ctx, g, charts = []) {
   const mine = ctx.user && ctx.user.id === g.user_id, canDelete = mine || ctx.isAdmin;
   const link = ctx.origin + '/g/' + g.id;
   const post = 'https://x.com/intent/post?text=' + encodeURIComponent(g.headline) + '&url=' + encodeURIComponent(link);
@@ -176,6 +176,9 @@ export function graphPage(ctx, g) {
     <a class="btn" href="${post}" rel="noopener">Post on X</a>
   </div>
   <p class="note">Each circle is one agent. Grey lines are messages between agents, green lines are prompts a person typed. The picture is drawn from counts alone: no prompts, replies or code are stored here. <a href="/#make">How it counts</a>.</p>
+  ${charts.length ? html`
+  <h2>More views of the same counts</h2>
+  ${charts.map((c) => html`<div class="graph">${raw(c.svg)}</div>`)}` : ''}
   ${canDelete ? html`
   <form class="danger" method="post" action="/g/${g.id}/delete">
     <p>${mine ? 'You published this.' : 'You are an administrator of this site.'} Deleting removes the page, the pictures and the counts from this site at once.</p>
@@ -254,9 +257,9 @@ export function privacy(ctx, { limits }) {
   <section>
     <h2>Publishing a graph</h2>
     <ul>
-      <li>Pressing Publish sends the cleaned counts of the graph on screen: for each agent a number, its parent, its project, how many turns it took and its model id; message counts between agents; prompt counts; the period; your headline and layout choices.</li>
+      <li>Pressing Publish sends the cleaned counts of the graph on screen: for each agent a number, its parent, its project, how many turns it took and its model id; message counts between agents; prompt counts; the totals for each day (agents at work, turns, and messages by who sent them); the period; your headline and layout choices.</li>
       <li>With names hidden, the default, project names are replaced by "Project 1", "Project 2" and thread titles are blank. The server strips them again in case a browser sent them anyway.</li>
-      <li>With names on, project names and thread titles are published as you saw them in the picture.</li>
+      <li>With names on, project names and thread titles are published as you saw them in the picture. If you typed codenames over them, the codenames are what is sent; the real names stay in your browser.</li>
       <li>Stored for each graph: those counts, the pictures drawn from them, the time, and whether you asked for it to be listed in the gallery.</li>
       <li>A published graph is public: anyone with the link can see it and download its counts. It is in the gallery only if you tick that box.</li>
       <li>You can delete a graph, or your account with every graph, at any time. It is removed from this site at once. Copies others already made, such as a preview picture kept by a social network, are theirs to expire.</li>
@@ -268,7 +271,7 @@ export function privacy(ctx, { limits }) {
     <ul>
       <li>This project collects numbers on how people use their agents, and making a graph on this site means taking part. You agree by ticking the box above the folder buttons, which stay switched off until you do. Your browser remembers the tick; untick it and the page stops sending.</li>
       <li>When: each time a graph of your own is drawn. A new headline or layout sends nothing. A new period or another folder changes the numbers, so they are sent again and replace the ones that tab sent before.</li>
-      <li>Sent and stored: the same cleaned counts as above, always with project names and thread titles left out, whatever the names setting says. That is, for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; message and prompt counts; the period; and which tools the sessions came from.</li>
+      <li>Sent and stored: the same cleaned counts as above, always with project names and thread titles left out, whatever the names setting says. That is, for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; message and prompt counts, in total and for each day; the period; and which tools the sessions came from.</li>
       <li>Not stored: any account, sign-in, cookie or address. The numbers are not linked to you or to a published graph. The day they were added is kept.</li>
       <li>You are given a link that removes your numbers. Because nothing links them to you, that link is the only way to find them again.</li>
       <li>Publishing a graph is separate: the study never makes anything public.</li>

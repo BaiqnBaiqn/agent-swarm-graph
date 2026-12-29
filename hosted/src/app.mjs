@@ -206,6 +206,12 @@ export function createApp(config) {
     try { return await job(); } finally { working--; }
   }
 
+  /* The other views of a published graph, drawn from its stored counts each time the page is asked for.
+   * Unlike the map there is no layout to work out, so this is quick, and nothing more needs storing. */
+  function chartsOf(id) {
+    try { return Swarm.charts(JSON.parse(store.counts(id).data)); } catch (err) { return []; }
+  }
+
   /* ---------- the study: numbers only, from anyone, tied to no one ---------- */
   async function addToStudy(req, res) {
     const today = new Date(now()).toISOString().slice(0, 10);
@@ -315,7 +321,7 @@ export function createApp(config) {
       }
       if ((m = /^\/g\/([\w-]{6,24})$/.exec(where))) {
         const g = store.graph(m[1]);
-        return g ? page(res, 200, pages.graphPage(ctx, g)) : notFound(res, ctx);
+        return g ? page(res, 200, pages.graphPage(ctx, g, chartsOf(g.id))) : notFound(res, ctx);
       }
       if ((m = /^\/g\/([\w-]{6,24})\/(graph\.png|card\.png|graph\.svg|counts\.json)$/.exec(where))) {
         const id = m[1], etag = '"' + id + '"';   // a graph never changes after it is published

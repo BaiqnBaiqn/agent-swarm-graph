@@ -248,6 +248,68 @@ test('--t3 finds every account folder named in T3 Code settings', async () => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+/* ---------- the totals for each day, and the charts drawn from them ---------- */
+test('the reader\'s totals for each day add up to the totals on the map', () => {
+  // catches: a day counted twice or dropped, a subagent's task counted as a prompt a person typed, days outside the period
+  const d = fixture().finish({ days: 30, now: NOW }), stats = Swarm.render(d, {}).stats;
+  assert.equal(d.daily.length, 30); assert.equal(d.daily[29].day, '2026-12-24'); assert.equal(d.daily[0].day, '2026-11-25');
+  const sum = (k) => d.daily.reduce((p, x) => p + x[k], 0);
+  assert.equal(sum('human'), stats.human, 'prompts typed'); assert.equal(sum('agent'), stats.a2a, 'messages between agents');
+  assert.equal(sum('turns'), d.agents.reduce((p, a) => p + a.weight, 0), 'turns');
+  const day = d.daily.find((x) => x.day === '2026-12-20');
+  assert.equal(day.agents, 2, 'both agents worked on the 20th'); assert.equal(d.daily.filter((x) => x.agents).length, 1, 'and on no other day');
+  assert.equal(fixture().finish({ days: 3, now: NOW }).daily.length, 0, 'nothing happened in the last 3 days, so there is nothing to list');
+});
+
+test('a saved copy keeps the totals for each day as plain numbers and nothing else', () => {
+  // catches: text riding along in the per-day totals into a saved file, a published graph or the study
+  const dirty = Object.assign({}, sample, { daily: [{ day: '2026-12-01', agents: '3', turns: 'SECRET-MARKER', human: -4, agent: 1e12, auto: 2.4, note: 'SECRET-MARKER' },
+    { day: 'SECRET-MARKER', agents: 1 }, null, 'SECRET-MARKER'].concat(Array.from({ length: 500 }, (_, k) => ({ day: '2027-01-01', agents: k }))) });
+  const kept = Swarm.clean(dirty, { names: true }).daily;
+  assert.ok(!JSON.stringify(kept).includes('SECRET-MARKER'));
+  assert.equal(kept.length, 370, 'no more than a year and a little');
+  for (const row of kept) { assert.deepEqual(Object.keys(row), ['day', 'agents', 'turns', 'human', 'agent', 'auto']); for (const k of Object.keys(row)) if (k !== 'day') assert.ok(Number.isInteger(row[k]) && row[k] >= 0 && row[k] < 1e9); }
+  assert.deepEqual(Swarm.clean({ agents: [{ id: 'a' }] }).daily, [], 'data with no days still cleans');
+});
+
+test('the charts show counts and model names, never a project name or a thread title', () => {
+  // catches: a name leaking into a chart, which is shown and published even when names are hidden
+  const charts = Swarm.charts(sample);
+  assert.deepEqual(charts.map((c) => c.id), ['daily', 'steering', 'models', 'fanout']);
+  for (const c of charts) {
+    assert.ok(c.svg.startsWith('<svg') && c.svg.endsWith('</svg>') && c.width === 1200 && c.height > 300 && c.title, c.id);
+    assert.ok(!/NaN|undefined|Infinity/.test(c.svg), c.id + ' has a number that did not work out');
+    for (const g of sample.groups) assert.ok(!c.svg.includes(g.name), c.id + ' shows project ' + g.name);
+    for (const a of sample.agents) if (a.label) assert.ok(!c.svg.includes(a.label), c.id + ' shows label ' + a.label);
+  }
+  assert.equal(Swarm.charts(sample)[0].svg, charts[0].svg, 'the same data draws the same chart');
+  // data without days gets the two charts that need none; with models hidden, no chart by model
+  const noDays = Object.assign({}, sample); delete noDays.daily;
+  assert.deepEqual(Swarm.charts(noDays).map((c) => c.id), ['models', 'fanout']);
+  assert.deepEqual(Swarm.charts(noDays, { models: false }).map((c) => c.id), ['fanout']);
+  // odd data draws something sensible or nothing, and never throws
+  for (const odd of [{}, { agents: [] }, { agents: [{ id: 'a' }], daily: [{ day: '2026-12-01' }] }, { agents: [{ id: 'a', model: '<script>' }], daily: 'no' },
+    { agents: [{ id: 'a', parent: 'a' }], daily: Array.from({ length: 200 }, (_, k) => ({ day: new Date(Date.UTC(2026, 0, 1 + k)).toISOString().slice(0, 10), agents: k, turns: k, human: 1, agent: k, auto: 0 })) }]) {
+    for (const c of Swarm.charts(odd)) assert.ok(!/NaN|undefined|Infinity|<script/.test(c.svg), JSON.stringify(odd).slice(0, 60));
+  }
+  assert.ok(Swarm.charts({ agents: [{ id: 'a' }], daily: Array.from({ length: 200 }, (_, k) => ({ day: new Date(Date.UTC(2026, 0, 1 + k)).toISOString().slice(0, 10), agents: 1, turns: 1, human: 1, agent: 1, auto: 0 })) })[0].svg.includes('each week'), 'many days are drawn as weeks');
+});
+
+test('the made-up sample\'s days add up to its totals', () => {
+  // catches: a sample whose charts disagree with its map
+  const stats = Swarm.render(sample, {}).stats, sum = (k) => sample.daily.reduce((p, x) => p + x[k], 0);
+  assert.equal(sum('human'), stats.human); assert.equal(sum('agent'), stats.a2a); assert.equal(sum('auto'), stats.auto);
+});
+
+test('codenames typed on the page are what is drawn, saved and announced', () => {
+  // catches: the picture showing a codename while the saved file or a published graph carries the real name
+  const app = read('app.js'), draw = app.slice(app.indexOf('  function draw() {'), app.indexOf('  /* read one file as lines'));
+  const at = (text) => { const k = draw.indexOf(text); assert.ok(k > 0, 'draw() no longer has: ' + text); return k; };
+  assert.ok(at('data = named(data);') < at('Swarm.render(data,'), 'names are swapped before drawing');
+  assert.ok(at('data = named(data);') < at('current = {') && at('data = named(data);') < at('announce({ data: data'), 'and before the data is kept for saving or announced');
+  assert.ok(app.includes("if (sampleMode || !state.names) return data;"), 'with names hidden nothing is renamed, because nothing is shown');
+});
+
 test('no code path can send data anywhere', () => {
   const banned = ['fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'RTCPeerConnection',
     'window.open', 'location.assign', 'location.replace', 'location.href', 'postMessage', 'https://', 'document.write', 'eval('];
