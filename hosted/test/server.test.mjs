@@ -104,6 +104,21 @@ test('a signed-out visitor gets the sample, the tool and the policy, and no cook
   assert.ok(!/https?:|\*|unsafe/.test(csp), 'the policy names no other site and allows nothing inline');
 });
 
+test('a visitor who arrives by another name for the site is sent on to its one address', async (t) => {
+  // catches: the site served under two names, where the second has no working cookies, Publish or study; and a redirect that can be aimed at another site
+  const s = await site(t), port = new URL(s.base).port;
+  const ask = (method, where, hostName) => new Promise((done, fail) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: where, headers: { host: hostName } }, (res) => { res.resume(); res.on('end', () => done(res)); });
+    req.on('error', fail); req.end();
+  });
+  const moved = await ask('GET', '/gallery?page=2', 'old-name.example');
+  assert.equal(moved.statusCode, 308); assert.equal(moved.headers.location, s.base + '/gallery?page=2');
+  assert.equal((await ask('GET', '//evil.example/x', 'old-name.example')).headers.location.startsWith(s.base + '/'), true, 'the redirect always points at this site');
+  assert.equal((await ask('GET', '/healthz', 'healthcheck.example')).statusCode, 200, 'the host\'s health check is answered under any name');
+  assert.equal((await ask('GET', '/gallery', new URL(s.base).host.toUpperCase())).statusCode, 200, 'the site\'s own name, in any letter case, is served');
+  assert.equal((await ask('POST', '/api/study', 'old-name.example')).statusCode, 403, 'nothing is accepted under the other name');
+});
+
 test('the hosted page has every control its scripts look up', async (t) => {
   // catches: a control added to the static page (or a moved marker) that the hosted page then lacks, so a script stops with an error
   const s = await site(t), b = browser(s.base);

@@ -77,7 +77,7 @@ function cut(page, name) {
 }
 
 export function createApp(config) {
-  const origin = new URL(config.publicUrl).origin, secure = origin.startsWith('https:');
+  const origin = new URL(config.publicUrl).origin, secure = origin.startsWith('https:'), host = new URL(origin).host;
   const limits = Object.assign({}, LIMITS, config.limits);
   const fetch = config.fetch || globalThis.fetch;
   const now = config.now || Date.now;
@@ -104,7 +104,7 @@ export function createApp(config) {
   }
   const page = (res, status, body, extra) => send(res, status, 'text/html; charset=utf-8', body, extra);
   const json = (res, status, body) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(body));
-  const redirect = (res, to, cookies) => send(res, 303, 'text/plain; charset=utf-8', 'See ' + to, Object.assign({ location: to }, cookies ? { 'set-cookie': cookies } : {}));
+  const redirect = (res, to, cookies, status = 303) => send(res, status, 'text/plain; charset=utf-8', 'See ' + to, Object.assign({ location: to }, cookies ? { 'set-cookie': cookies } : {}));
   function cached(req, res, type, body, etag) {
     const headers = { 'cache-control': 'no-cache', etag };
     if (req.headers['if-none-match'] === etag) return send(res, 304, type, '', headers);
@@ -297,6 +297,12 @@ export function createApp(config) {
     let m;
 
     if (req.method === 'GET' || req.method === 'HEAD') {
+      /* One address only. A visitor who arrives by another name for this site (the host's own address
+       * after a move to a custom domain, say) is sent on to the same page at the real one, where the
+       * cookies and the Publish and study requests work. The host's health check asks by a name of its
+       * own, so that one is answered here. */
+      const asked = String(req.headers.host || '').toLowerCase();
+      if (asked && asked !== host && where !== '/healthz') return redirect(res, origin + url.pathname + url.search, undefined, 308);
       const file = files.get(where);
       if (file) return cached(req, res, file.type, file.body, file.etag);
       if (where === '/') return page(res, 200, pages.home(ctx, { sampleSvg: samplePic.svg, tool, counts }));
