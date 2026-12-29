@@ -10,6 +10,7 @@
  *   links:  [{ a, b, n }],        messages between two agents
  *   human:  [{ to, n }],          prompts a person typed
  *   auto:   [{ to, n }]           optional: scheduled tasks and notifications
+ *   daily:  [{ day, agents, turns, human, agent, auto }]   optional: the same totals for each day (day is YYYY-MM-DD, UTC)
  * }
  */
 (function (root, factory) {
@@ -39,6 +40,11 @@
     return String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
   function fmt(n) { return Math.round(n).toLocaleString('en-US'); }
+  /* how every picture starts: the page-wide drawing on white paper */
+  function svgOpen(H, title) {
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" font-family="' + FONT + '" role="img" aria-label="' + esc(title) + '">' +
+      '<rect width="' + W + '" height="' + H + '" fill="' + C.paper + '"/>';
+  }
   function f1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
   function textW(s, size, bold) { return String(s).length * size * (bold ? 0.56 : 0.51); }
   function wrap(s, size, maxW, maxLines, bold) {
@@ -167,6 +173,8 @@
     };
   }
 
+  var MAX_DAYS = 370;   // the day-by-day totals kept in a saved copy: a year and a little
+  function count(n) { n = Math.round(+n); return n > 0 && n < 1e9 ? n : 0; }
   /* A copy that is safe to save or share: known fields only, ids renumbered,
    * and (unless names are asked for) project names replaced and labels blanked. */
   function clean(data, opts) {
@@ -184,6 +192,8 @@
       links: m.links.map(function (l) { return { a: aid.get(l.a), b: aid.get(l.b), n: l.n }; }),
       human: m.agents.filter(function (a) { return a.human; }).map(function (a) { return { to: aid.get(a), n: a.human }; }),
       auto: m.agents.filter(function (a) { return a.auto; }).map(function (a) { return { to: aid.get(a), n: a.auto }; }),
+      daily: (Array.isArray(data.daily) ? data.daily : []).filter(function (x) { return x && /^\d{4}-\d\d-\d\d$/.test(x.day); }).slice(-MAX_DAYS)
+        .map(function (x) { return { day: x.day, agents: count(x.agents), turns: count(x.turns), human: count(x.human), agent: count(x.agent), auto: count(x.auto) }; }),
       sources: (Array.isArray(data.sources) ? data.sources : []).slice(0, 12).map(function (x) { return { tool: String(x.tool || '').slice(0, 24), agents: +x.agents || 0, accounts: +x.accounts || 0 }; })
     };
   }
@@ -353,8 +363,7 @@
     });
     var legendY = bodyBot + 54, keysH = (keyRows.length - 1) * 30, H = legendY + keysH + 36 + 78 + (mLines.length ? 8 + mLines.length * 24 : 0);
 
-    A('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" font-family="' + FONT + '" role="img" aria-label="' + esc(title) + '">');
-    A('<rect width="' + W + '" height="' + H + '" fill="' + C.paper + '"/>');
+    A(svgOpen(H, title));
     tLines.forEach(function (l, k) { A('<text x="' + M + '" y="' + (62 + k * 44) + '" font-size="36" font-weight="500" letter-spacing="-0.4" fill="' + C.ink + '">' + esc(l) + '</text>'); });
     sLines.forEach(function (l, k) { A('<text x="' + M + '" y="' + (subY + k * 28) + '" font-size="19" fill="' + C.mute + '">' + esc(l) + '</text>'); });
     if (opts.mark) A('<text x="' + (W - M) + '" y="62" text-anchor="end" font-size="15" font-weight="600" letter-spacing="0.6" fill="' + C.greenText + '">' + esc(opts.mark) + '</text>');
@@ -497,7 +506,177 @@
       models: model.models.map(function (m) { return { name: m.name, agents: m.n }; }), unknownModel: model.unknownModel, title: title, subtitle: sub };
   }
 
-  /* ---------- 4. reader for session files ----------
+  /* ---------- 4. charts: the same counts as bars and areas, in the look of the map ---------- */
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dayLabel(day) { return MONTHS[+day.slice(5, 7) - 1] + ' ' + (+day.slice(8, 10)); }
+  function pct(part, whole) { return whole > 0 ? Math.round(100 * part / whole) : 0; }
+  function plural(n, word) { return fmt(n) + ' ' + word + (Math.round(n) === 1 ? '' : 's'); }
+  /* a round number at or above v, and how many equal steps to it give whole-number gridlines */
+  function axisTop(v) {
+    if (!(v > 0)) return { top: 1, steps: 1 };
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10 + 1e-9)), f = v / p, top = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 4 ? 4 : f <= 5 ? 5 : 10) * p;
+    return { top: top, steps: top % 4 === 0 ? 4 : top % 5 === 0 ? 5 : top % 2 === 0 ? 2 : 1 };
+  }
+  /* the days as they will be drawn: one per day, or one per week when there are too many days to show */
+  function buckets(daily) {
+    var days = (Array.isArray(daily) ? daily : []).filter(function (x) { return x && /^\d{4}-\d\d-\d\d$/.test(x.day); })
+      .map(function (x) { return { day: x.day, agents: count(x.agents), turns: count(x.turns), human: count(x.human), agent: count(x.agent), auto: count(x.auto) }; })
+      .sort(function (p, q) { return p.day < q.day ? -1 : p.day > q.day ? 1 : 0; }).slice(-MAX_DAYS);
+    if (days.length <= 92) return { rows: days, weekly: false };
+    var rows = [];
+    days.forEach(function (x, k) {
+      if (k % 7 === 0) rows.push({ day: x.day, agents: 0, turns: 0, human: 0, agent: 0, auto: 0 });
+      var r = rows[rows.length - 1];
+      r.agents = Math.max(r.agents, x.agents); r.turns += x.turns; r.human += x.human; r.agent += x.agent; r.auto += x.auto;
+    });
+    return { rows: rows, weekly: true };
+  }
+  /* the title, the subtitle and the foot of a chart; returns where its body goes */
+  function frame(title, sub, bodyH, opts, windowLabel) {
+    var tLines = wrap(title, 36, W - 2 * M - 40, 2, false), sLines = wrapBalanced(sub, 19, W - 2 * M - 60, 3);
+    var subY = 34 + tLines.length * 44 + 26, top = subY + (sLines.length - 1) * 28 + 52, H = top + bodyH + 70, o = [];
+    o.push(svgOpen(H, title));
+    tLines.forEach(function (l, k) { o.push('<text x="' + M + '" y="' + (62 + k * 44) + '" font-size="36" font-weight="500" letter-spacing="-0.4" fill="' + C.ink + '">' + esc(l) + '</text>'); });
+    sLines.forEach(function (l, k) { o.push('<text x="' + M + '" y="' + (subY + k * 28) + '" font-size="19" fill="' + C.mute + '">' + esc(l) + '</text>'); });
+    o.push('<text x="' + M + '" y="' + (H - 26) + '" font-size="15" fill="' + C.greenText + '">' + esc(windowLabel || '') + '</text>');
+    if (opts.credit !== false) o.push('<text x="' + (W - M) + '" y="' + (H - 26) + '" text-anchor="end" font-size="15" fill="' + C.greenText + '">' + esc(opts.credit || 'agent-swarm-graph') + '</text>');
+    return { o: o, top: top, H: H, title: title };
+  }
+  function done(id, name, f) { f.o.push('</svg>'); return { id: id, name: name, title: f.title, svg: f.o.join(''), width: W, height: f.H }; }
+  /* gridlines with their numbers down the left side */
+  function gridY(o, x0, x1, y0, y1, ax, label) {
+    for (var k = 0; k <= ax.steps; k++) {
+      var y = y1 - (y1 - y0) * k / ax.steps;
+      o.push('<path d="M' + x0 + ' ' + f1(y) + 'H' + x1 + '" stroke="' + (k ? '#e4e7ec' : C.boxLine) + '" stroke-width="1"/>');
+      o.push('<text x="' + (x0 - 10) + '" y="' + f1(y + 5) + '" text-anchor="end" font-size="15" fill="' + C.mute + '">' + esc(label(ax.top * k / ax.steps)) + '</text>');
+    }
+  }
+  /* about eight dates along the bottom */
+  function datesX(o, rows, xOf, y) {
+    var every = Math.max(1, Math.ceil(rows.length / 8));
+    rows.forEach(function (r, k) { if (k % every === 0) o.push('<text x="' + f1(xOf(k)) + '" y="' + y + '" text-anchor="middle" font-size="15" fill="' + C.mute + '">' + esc(dayLabel(r.day)) + '</text>'); });
+  }
+
+  function chartDaily(b, model, opts) {
+    var rows = b.rows, peak = 0, turns = 0;
+    rows.forEach(function (r) { peak = Math.max(peak, r.agents); turns += r.turns; });
+    if (!rows.length || !peak) return null;
+    var f = frame('Up to ' + plural(peak, 'agent') + ' worked on a single day',
+      'Agents that took at least one turn on each day' + (b.weekly ? ', shown as the busiest day of each week' : '') + '. Over the whole period ' + plural(model.stats.agents, 'agent') + ' took ' + plural(turns, 'turn') + '.',
+      360, opts, model.window.label);
+    var x0 = M + 60, x1 = W - M, y0 = f.top, y1 = f.top + 320, ax = axisTop(peak), step = (x1 - x0) / rows.length, bw = Math.max(1, Math.min(46, step * 0.74));
+    gridY(f.o, x0, x1, y0, y1, ax, fmt);
+    rows.forEach(function (r, k) {
+      var h = (y1 - y0) * r.agents / ax.top;
+      if (h > 0) f.o.push('<rect x="' + f1(x0 + step * (k + 0.5) - bw / 2) + '" y="' + f1(y1 - h) + '" width="' + f1(bw) + '" height="' + f1(h) + '" fill="' + PALETTE[0] + '"/>');
+    });
+    datesX(f.o, rows, function (k) { return x0 + step * (k + 0.5); }, y1 + 26);
+    return done('daily', 'Agents each day', f);
+  }
+
+  function chartSteering(b, model, opts) {
+    var rows = b.rows, span = b.weekly ? 4 : 7, tot = { human: 0, agent: 0, auto: 0 };
+    rows.forEach(function (r) { tot.human += r.human; tot.agent += r.agent; tot.auto += r.auto; });
+    var all = tot.human + tot.agent + tot.auto;
+    if (rows.length < 3 || !all) return null;
+    var f = frame(tot.agent >= tot.human ? 'Other agents sent ' + pct(tot.agent, all) + '% of the messages these agents received' : 'A person typed ' + pct(tot.human, all) + '% of the messages these agents received',
+      'Share of the messages agents received, by who sent them, over a rolling ' + span + (b.weekly ? ' weeks' : ' days') + '.', 404, opts, model.window.label);
+    var x0 = M + 60, x1 = W - M, y0 = f.top, y1 = f.top + 320, last = [1, 0, 0], pts = [];
+    rows.forEach(function (r, k) {
+      var h = 0, a = 0, u = 0;
+      for (var j = Math.max(0, k - span + 1); j <= k; j++) { h += rows[j].human; a += rows[j].agent; u += rows[j].auto; }
+      var sum = h + a + u;
+      if (sum) last = [h / sum, a / sum, u / sum];
+      else if (!k) last = [tot.human / all, tot.agent / all, tot.auto / all];
+      pts.push(last);
+    });
+    var xOf = function (k) { return x0 + (x1 - x0) * k / (rows.length - 1); };
+    function band(lo, hi, color) {   // lo and hi give the share below and at the top of the band
+      var d = pts.map(function (p, k) { return (k ? 'L' : 'M') + f1(xOf(k)) + ' ' + f1(y1 - (y1 - y0) * hi(p)); }).join('');
+      for (var k = pts.length - 1; k >= 0; k--) d += 'L' + f1(xOf(k)) + ' ' + f1(y1 - (y1 - y0) * lo(pts[k]));
+      f.o.push('<path d="' + d + 'Z" fill="' + color + '"/>');
+    }
+    band(function () { return 0; }, function (p) { return p[0]; }, C.green);
+    band(function (p) { return p[0]; }, function (p) { return p[0] + p[1]; }, C.thin);
+    band(function (p) { return p[0] + p[1]; }, function () { return 1; }, C.tan);
+    for (var g = 0; g <= 4; g++) {
+      var y = y1 - (y1 - y0) * g / 4;
+      f.o.push('<path d="M' + x0 + ' ' + f1(y) + 'H' + x1 + '" stroke="' + (g ? '#ffffff' : C.boxLine) + '" stroke-opacity="' + (g ? 0.55 : 1) + '" stroke-width="1"/>');
+      f.o.push('<text x="' + (x0 - 10) + '" y="' + f1(y + 5) + '" text-anchor="end" font-size="15" fill="' + C.mute + '">' + (g * 25) + '%</text>');
+    }
+    datesX(f.o, rows, xOf, y1 + 26);
+    var lx = x0, ly = y1 + 66;
+    [[C.green, 'Typed by hand', tot.human], [C.thin, 'From other agents', tot.agent], [C.tan, 'Scheduled tasks and notifications', tot.auto]].forEach(function (k) {
+      if (!k[2]) return;
+      var t = k[1] + ' (' + fmt(k[2]) + ')';
+      f.o.push('<rect x="' + f1(lx) + '" y="' + (ly - 14) + '" width="16" height="16" fill="' + k[0] + '"/><text x="' + f1(lx + 24) + '" y="' + ly + '" font-size="17" fill="' + C.ink + '">' + esc(t) + '</text>');
+      lx += 24 + textW(t, 17) + 34;
+    });
+    return done('steering', 'Who steers', f);
+  }
+
+  function chartModels(model, opts) {
+    var by = new Map(), all = 0;
+    model.agents.forEach(function (a) {
+      var k = a.mname || '', r = by.get(k); if (!r) by.set(k, r = { name: k, turns: 0, agents: 0 });
+      r.turns += a.weight; r.agents++; all += a.weight;
+    });
+    var named = Array.from(by.values()).filter(function (r) { return r.name; }).sort(function (p, q) { return q.turns - p.turns || (p.name < q.name ? -1 : 1); });
+    if (!named.length) return null;
+    var rows = named.slice(0, 8), rest = named.slice(8), none = by.get('');
+    if (rest.length) rows.push(rest.reduce(function (p, r) { p.turns += r.turns; p.agents += r.agents; return p; }, { name: plural(rest.length, 'other model'), turns: 0, agents: 0, grey: true }));
+    if (none) rows.push({ name: 'Model not recorded', turns: none.turns, agents: none.agents, grey: true });
+    var top = named[0], rowH = 46;
+    var f = frame(named.length === 1 && !none ? 'Every agent ran on ' + top.name : top.name + ' took ' + pct(top.turns, all) + '% of the turns',
+      'Share of all turns taken, by the model each agent mostly ran on. ' + plural(model.stats.agents, 'agent') + ' on ' + plural(named.length, 'model') + '.', rows.length * rowH + 8, opts, model.window.label);
+    var nameW = Math.min(330, Math.max.apply(null, rows.map(function (r) { return textW(r.name, 18); })) + 16), x0 = M + nameW, x1 = W - M - 250, max = Math.max.apply(null, rows.map(function (r) { return r.turns; }));
+    rows.forEach(function (r, k) {
+      var y = f.top + k * rowH, w = Math.max(2, (x1 - x0) * r.turns / max);
+      f.o.push('<text x="' + (x0 - 12) + '" y="' + (y + 24) + '" text-anchor="end" font-size="18" fill="' + C.ink + '">' + esc(r.name) + '</text>');
+      f.o.push('<rect x="' + x0 + '" y="' + (y + 4) + '" width="' + f1(w) + '" height="30" fill="' + (r.grey ? PALETTE[5] : PALETTE[0]) + '"/>');
+      f.o.push('<text x="' + f1(x0 + w + 10) + '" y="' + (y + 24) + '" font-size="17" fill="' + C.mute + '">' + pct(r.turns, all) + '% · ' + esc(plural(r.agents, 'agent')) + '</text>');
+    });
+    return done('models', 'By model', f);
+  }
+
+  function chartFanout(model, opts) {
+    var kids = new Map(), byId = new Map();
+    model.agents.forEach(function (a) { byId.set(a.id, a); });
+    model.roots.forEach(function (r) { kids.set(r, 0); });
+    model.agents.forEach(function (a) {
+      if (!a.parent) return;
+      var q = a, hops = 0;
+      while (q.parent && hops++ < 64) q = byId.get(q.parent);
+      if (kids.has(q)) kids.set(q, kids.get(q) + 1);
+    });
+    if (!kids.size) return null;
+    var bins = [[0, 0, 'None'], [1, 4, '1–4'], [5, 9, '5–9'], [10, 19, '10–19'], [20, 49, '20–49'], [50, 99, '50–99'], [100, Infinity, '100 or more']].map(function (x) { return { lo: x[0], hi: x[1], label: x[2], n: 0 }; });
+    var most = 0, wide = 0;
+    kids.forEach(function (n) { most = Math.max(most, n); if (n >= 20) wide++; bins.forEach(function (x) { if (n >= x.lo && n <= x.hi) x.n++; }); });
+    var f = frame(most ? 'The busiest thread started ' + plural(most, 'subagent') : 'No thread started a subagent',
+      'Threads by how many subagents they started, counting the subagents of subagents. ' + fmt(wide) + ' of ' + plural(kids.size, 'thread') + ' started 20 or more.', 380, opts, model.window.label);
+    var x0 = M + 60, x1 = W - M, y0 = f.top + 10, y1 = f.top + 310, ax = axisTop(Math.max.apply(null, bins.map(function (x) { return x.n; }))), step = (x1 - x0) / bins.length, bw = step * 0.62;
+    gridY(f.o, x0, x1, y0, y1, ax, fmt);
+    bins.forEach(function (x, k) {
+      var cx = x0 + step * (k + 0.5), h = (y1 - y0) * x.n / ax.top;
+      if (x.n) f.o.push('<rect x="' + f1(cx - bw / 2) + '" y="' + f1(y1 - h) + '" width="' + f1(bw) + '" height="' + f1(h) + '" fill="' + PALETTE[1] + '"/>');
+      if (x.n) f.o.push('<text x="' + f1(cx) + '" y="' + f1(y1 - h - 8) + '" text-anchor="middle" font-size="16" fill="' + C.ink + '">' + fmt(x.n) + '</text>');
+      f.o.push('<text x="' + f1(cx) + '" y="' + (y1 + 26) + '" text-anchor="middle" font-size="16" fill="' + C.mute + '">' + esc(x.label) + '</text>');
+    });
+    f.o.push('<text x="' + f1((x0 + x1) / 2) + '" y="' + (y1 + 56) + '" text-anchor="middle" font-size="16" fill="' + C.mute + '">Subagents started by one thread</text>');
+    return done('fanout', 'Fan-out', f);
+  }
+
+  /* charts(data, opts) -> [{ id, name, title, svg, width, height }]. They show counts and model names
+   * only, never a project name or a thread title. The two over time need data.daily and are left out
+   * without it. opts.models === false leaves out the chart by model. */
+  function charts(data, opts) {
+    opts = opts || {};
+    var model = prepare(data, { anonymize: true, models: opts.models }), b = buckets(data.daily);
+    return [chartDaily(b, model, opts), chartSteering(b, model, opts), chartModels(model, opts), chartFanout(model, opts)].filter(Boolean);
+  }
+
+  /* ---------- 5. reader for session files ----------
    * Understands three layouts, told apart by file path, from as many folders and accounts as you add:
    *   Claude Code   <project>/<session>.jsonl  and  <project>/<session>/subagents/agent-<id>.jsonl (+ .meta.json)
    *   Codex         sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl
@@ -656,7 +835,7 @@
       });
       var byNative = new Map(); agents.forEach(function (a) { byNative.set(a.native, a); });
       var mains = new Map(); agents.forEach(function (a) { if (a.tool === 'claude' && !a.sub) mains.set('claude:' + a.native, a); });
-      var nodes = [], out = { window: {}, groups: [], agents: [], links: [], human: [], auto: [], sources: [] };
+      var nodes = [], out = { window: {}, groups: [], agents: [], links: [], human: [], auto: [], daily: [], sources: [] };
       var perTool = {}, acctSeen = {};
       function tally(tool, acct) { perTool[tool] = (perTool[tool] || 0) + 1; if (acct >= 0) (acctSeen[tool] = acctSeen[tool] || new Set()).add(acct); }
 
@@ -715,11 +894,33 @@
       if (nodes.length) {
         var a0 = days > 0 ? from : (lo === Infinity ? today : lo), a1 = days > 0 ? today : (hi === -Infinity ? today : hi);
         out.window = { label: label(a0) + ' – ' + label(a1) + ', ' + new Date(a1 * DAY + DAY / 2).getUTCFullYear(), days: a1 - a0 + 1 };
+        /* The same activity day by day, for the charts: agents at work, turns taken, and who sent each
+         * message. A subagent's prompts came from the agent that started it. Where an orchestrator's
+         * records say how many of a thread's prompts a person typed, each day gets that share. */
+        var rows = new Map(), sums = new Map();
+        live.forEach(function (a) { var n = nodeOf(a), t = sums.get(n); if (!t) sums.set(n, t = { p: 0, u: 0 }); t.p += a.prompts; t.u += a.autos; });
+        live.forEach(function (a) {
+          var n = nodeOf(a), t = sums.get(n), sent = !a.merged && (a.sub || a.spawned), first = Infinity;
+          var h = sent || !t.p ? 0 : Math.min(1, n.human / t.p), u = sent || !t.u ? 0 : Math.min(1, n.auto / t.u);
+          a.days.forEach(function (row, d) {
+            if (d < from || d > today + 1) return;
+            d = Math.min(Math.max(d, a0), a1);
+            var r = rows.get(d); if (!r) rows.set(d, r = { agents: new Set(), turns: 0, human: 0, agent: 0, auto: 0 });
+            if (row[0]) { r.agents.add(n); r.turns += row[0]; if (d < first) first = d; }
+            if (sent && !n.parent) return;
+            r.human += row[1] * h; r.agent += row[1] * (1 - h); r.auto += row[2] * u;
+          });
+          if (sent && n.parent && first < Infinity) rows.get(first).agent += 1;   // the result it handed back
+        });
+        for (var dd = a0; dd <= a1; dd++) {
+          var r = rows.get(dd);
+          out.daily.push({ day: new Date(dd * DAY).toISOString().slice(0, 10), agents: r ? r.agents.size : 0, turns: r ? r.turns : 0, human: r ? Math.round(r.human) : 0, agent: r ? Math.round(r.agent) : 0, auto: r ? Math.round(r.auto) : 0 });
+        }
       }
       return out;
     }
     return { wants: wants, addFile: addFile, open: open, finish: finish };
   }
 
-  return { render: render, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.3.0' };
+  return { render: render, charts: charts, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.4.0' };
 });

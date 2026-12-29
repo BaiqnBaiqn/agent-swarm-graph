@@ -84,6 +84,12 @@
       <button class="btn" id="shuffle" type="button">Shuffle layout</button>
     </div>
     <p class="warn" id="namewarn" hidden>Names are showing. Check every label before you post this picture.</p>
+    <details id="rename" hidden>
+      <summary>Rename or hide names</summary>
+      <p class="note">Type a codename over any name, or empty a thread's box to hide its title. The picture and the saved files show what you type. The real names stay on this page.</p>
+      <label class="check"><input id="subnames" type="checkbox" checked> Show the short description of each subagent's task</label>
+      <div id="rename-list"></div>
+    </details>
     <div id="graph" class="graph"></div>
     <div class="choices">
       <button class="btn primary" id="png" type="button">Download PNG</button>
@@ -91,6 +97,11 @@
       <button class="btn" id="json" type="button">Download the counts (JSON)</button>
     </div>
     <p class="note" id="numbers"></p>
+    <div id="charts" hidden>
+      <h2>More views of the same counts</h2>
+      <p class="note">These show counts and model names only, never a project name or a thread title.</p>
+      <div id="chart-list"></div>
+    </div>
   </section>
   <!-- tool:end -->
 
@@ -104,6 +115,7 @@
       <li><strong>Tan line:</strong> notifications from background tasks.</li>
       <li><strong>Blocks at the top:</strong> your projects, one per folder you worked in.</li>
       <li><strong>Models:</strong> every agent counts, whichever model ran it. An agent that used several models is listed under the one that took most of its turns.</li>
+      <li><strong>Charts over time:</strong> days are counted in UTC. A message counts as "from other agents" when an agent sent it: a subagent's task and its result, or a prompt an orchestrator such as T3 Code delivered. Messages between threads that only an orchestrator's records know about have no date, so the map can show more messages than the chart.</li>
     </ul>
     <p class="note">The look follows the agent network map in METR's December 2026 report (CC BY). This project is not affiliated with METR.</p>
   </section>

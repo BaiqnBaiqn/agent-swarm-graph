@@ -452,6 +452,19 @@ test('a graph that was not listed stays out of the gallery', async (t) => {
   assert.equal((await browser(s.base).go('/g/' + id)).status, 200, 'but the link works');
 });
 
+test('a published page shows the charts, drawn from the stored counts with no names in them', async (t) => {
+  // catches: charts missing from a published page, or a published chart carrying a name the owner did not publish
+  const s = await site(t), b = browser(s.base);
+  await signIn(b, s, 'github', 606);
+  const { id } = await (await publish(b, { names: false })).json();
+  const page = await (await browser(s.base).go('/g/' + id)).text();
+  for (const title of Swarm.charts(Swarm.clean(sample, { names: false })).map((c) => c.title)) assert.ok(page.includes(title.replace(/&/g, '&amp;')), 'missing chart: ' + title);
+  assert.equal((page.match(/<svg /g) || []).length, 5, 'the map and four charts');
+  for (const g of sample.groups) assert.ok(!page.includes(g.name), 'a hidden project name is on the page: ' + g.name);
+  const stored = JSON.parse(s.app.store.raw.prepare('SELECT data FROM graphs').get().data);
+  assert.equal(stored.daily.length, sample.daily.length, 'the totals for each day are stored with the graph');
+});
+
 /* ---------- the study ---------- */
 test('the study takes numbers from anyone, keeps no names and nothing about who sent them', async (t) => {
   // catches: names reaching the study when names are on, a contribution tied to an account, the same numbers counted twice
@@ -470,6 +483,7 @@ test('the study takes numbers from anyone, keeps no names and nothing about who 
   const userId = s.app.store.raw.prepare('SELECT id FROM users').get().id;
   assert.ok(!JSON.stringify(rows).includes(userId) && !JSON.stringify(rows).includes('90210'));
   assert.equal(Swarm.render(JSON.parse(rows[0].data), {}).stats.agents, sample.agents.length, 'the numbers are complete enough to redraw the picture');
+  assert.equal(Swarm.charts(JSON.parse(rows[0].data)).length, 4, 'and every chart');
   // a visitor with no account can add too, is given no cookie, and the same numbers are kept once
   const anon = browser(s.base), second = await anon.go('/api/study', { method: 'POST', body: { data: sample } });
   assert.equal(second.status, 200); assert.deepEqual(await second.json(), { added: false });

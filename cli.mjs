@@ -32,6 +32,8 @@ Options:
   --color model       colour the circles by model instead of by project
   --no-models         leave model names out of the picture and the saved counts
   --title TEXT        headline;  --subtitle TEXT
+  --charts            also write the other views beside the picture: agents each day, who steers,
+                      by model and fan-out (graph-daily.svg and so on)
   --json FILE         also save the counts as JSON (names hidden unless --names)
 `);
   process.exit(0);
@@ -184,6 +186,10 @@ const out = opt('out', 'graph.svg');
 fs.writeFileSync(out, out.endsWith('.html')
   ? '<!doctype html><html><head><meta charset="utf-8"><title>Agent swarm graph</title></head><body style="margin:0;background:#fff">' + res.svg + '</body></html>'
   : res.svg);
+if (flag('charts')) {
+  const base = out.replace(/\.(svg|html)$/, '');
+  for (const c of Swarm.charts(data, { models })) { fs.writeFileSync(base + '-' + c.id + '.svg', c.svg); console.log('  ' + base + '-' + c.id + '.svg: ' + c.title); }
+}
 for (const s of data.sources || []) console.log(`  ${s.tool}: ${s.agents} agents` + (s.accounts ? `, ${s.accounts} account${s.accounts > 1 ? 's' : ''}` : ''));
 if (res.models.length) console.log('  models: ' + res.models.map((m) => `${m.name} ${m.agents}`).join(', ') + (res.unknownModel ? `, not recorded ${res.unknownModel}` : ''));
 console.log(`${out}: ${res.stats.agents} agents, ${res.stats.threads} threads, ${res.stats.a2a} messages between agents, ${res.stats.human} prompts`);

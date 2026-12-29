@@ -95,8 +95,8 @@
     $('pub-done').hidden = true; $('pub-status').textContent = '';
     var s = shown.stats;
     $('pub-what').textContent = 'What will be sent: the counts for ' + num(s.agents) + ' agents (how much each did, who started whom, and model names), ' +
-      num(s.a2a) + ' messages and ' + num(s.human) + ' prompts as numbers, ' +
-      (shown.names ? 'with project names and thread titles.' : 'with project names and thread titles left out.') +
+      num(s.a2a) + ' messages and ' + num(s.human) + ' prompts as numbers, in total and for each day, ' +
+      (shown.names ? 'with project names and thread titles as the picture shows them.' : 'with project names and thread titles left out.') +
       ' No prompts, replies, code or file paths: the page never kept them.';
   });
 

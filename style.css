@@ -36,6 +36,14 @@ select, input[type="text"] { font: inherit; font-size: 15px; padding: 8px 10px; 
 .graph { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 0 0 14px; background: var(--paper); }
 .graph svg { display: block; width: 100%; height: auto; }
 .note { color: var(--mute); font-size: 14px; }
+#rename { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+#rename h3 { font-size: 15px; font-weight: 600; margin: 14px 0 6px; }
+#rename label.check { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; }
+.rename-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; margin: 0 0 6px; font-size: 14px; color: var(--mute); }
+.rename-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rename-row input { min-width: 0; padding: 6px 9px; }
+#charts h2 { margin-top: 36px; }
+.chart { margin: 0 0 28px; }
 footer { color: var(--mute); font-size: 14px; border-top: 1px solid var(--line); padding-top: 16px; }
 [hidden] { display: none !important; }
-@media (max-width: 560px) { h1 { font-size: 30px; } main { padding: 24px 16px 48px; } }
+@media (max-width: 560px) { h1 { font-size: 30px; } main { padding: 24px 16px 48px; } .rename-row { grid-template-columns: 1fr; gap: 2px; } }
