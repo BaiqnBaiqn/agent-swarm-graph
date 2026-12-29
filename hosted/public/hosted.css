@@ -13,9 +13,6 @@ main.wide, nav.top:has(+ main.wide) { max-width: 1240px; }
 .btn { text-decoration: none; }
 .optional { font-size: 13px; font-weight: 400; color: var(--mute); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; vertical-align: 2px; }
 label.check { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
-.agree { border: 1px solid var(--line); border-radius: 8px; padding: 4px 20px 6px; background: var(--wash); }
-.agree label.check { font-weight: 600; margin-top: 16px; }
-label.btn.off { opacity: .45; cursor: not-allowed; }
 #pub-link { font-size: 18px; word-break: break-all; }
 .danger { border: 1px solid #e3c1ba; background: #fdf5f3; border-radius: 8px; padding: 14px 18px; margin: 24px 0 14px; }
 .danger p { margin: 0 0 10px; }

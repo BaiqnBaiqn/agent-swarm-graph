@@ -1,4 +1,4 @@
-/* Everything the hosted site keeps, in one SQLite file. The three CREATE TABLE statements below are the
+/* Everything the hosted site keeps, in one SQLite file. The two CREATE TABLE statements below are the
  * whole of it: the privacy statement in the README is written from them, and a test compares the two. */
 import { DatabaseSync } from 'node:sqlite';
 
@@ -23,12 +23,6 @@ CREATE TABLE IF NOT EXISTS graphs (
   png      BLOB NOT NULL,
   card     BLOB NOT NULL
 );
-CREATE TABLE IF NOT EXISTS study (
-  id      TEXT PRIMARY KEY,              -- random; whoever added the numbers can remove them with it
-  created TEXT NOT NULL,                 -- the day they were added
-  digest  TEXT NOT NULL UNIQUE,          -- hash of data, so the same numbers added twice are kept once
-  data    TEXT NOT NULL                  -- the cleaned counts with names always left out; no account, no link to a graph
-);
 CREATE INDEX IF NOT EXISTS graphs_by_listing ON graphs (listed, created);
 CREATE INDEX IF NOT EXISTS graphs_by_user ON graphs (user_id, created);
 `;
@@ -37,6 +31,9 @@ export function openStore(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  /* An earlier version kept visitors' counts for a study. The study has ended, so a database from then
+   * loses that table here, and the numbers with it. */
+  db.exec('DROP TABLE IF EXISTS study');
   const q = (sql) => db.prepare(sql);
   const sql = {
     userById: q('SELECT id, provider, created, account_hash FROM users WHERE id = ?'),
@@ -54,11 +51,6 @@ export function openStore(file) {
     bytesByUser: q('SELECT COALESCE(SUM(LENGTH(data) + LENGTH(svg) + LENGTH(png) + LENGTH(card)), 0) AS n FROM graphs WHERE user_id = ?'),
     pages: q('PRAGMA page_count'), freePages: q('PRAGMA freelist_count'), pageSize: q('PRAGMA page_size'),
     countListed: q('SELECT COUNT(*) AS n FROM graphs WHERE listed = 1'),
-    addStudy: q('INSERT OR IGNORE INTO study (id, created, digest, data) VALUES (?, ?, ?, ?)'),
-    study: q('SELECT id, created FROM study WHERE id = ?'),
-    dropStudy: q('DELETE FROM study WHERE id = ?'),
-    studyOn: q('SELECT COUNT(*) AS n FROM study WHERE created = ?'),
-    studyAll: q('SELECT id, created, data FROM study ORDER BY created, id'),
   };
   return {
     userById: (id) => sql.userById.get(id),
@@ -77,12 +69,6 @@ export function openStore(file) {
     bytesByUser: (userId) => sql.bytesByUser.get(userId).n,
     bytesInUse: () => (sql.pages.get().page_count - sql.freePages.get().freelist_count) * sql.pageSize.get().page_size,
     countListed: () => sql.countListed.get().n,
-    /* true if the numbers were new, false if the same numbers were already there */
-    addStudy: (s) => sql.addStudy.run(s.id, s.created, s.digest, s.data).changes === 1,
-    study: (id) => sql.study.get(id),
-    dropStudy: (id) => { sql.dropStudy.run(id); },
-    studyOn: (dayText) => sql.studyOn.get(dayText).n,
-    studyAll: () => sql.studyAll.all(),
     close: () => db.close(),
     raw: db,
   };

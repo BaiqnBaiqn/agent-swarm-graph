@@ -262,7 +262,7 @@ test('the reader\'s totals for each day add up to the totals on the map', () => 
 });
 
 test('a saved copy keeps the totals for each day as plain numbers and nothing else', () => {
-  // catches: text riding along in the per-day totals into a saved file, a published graph or the study
+  // catches: text riding along in the per-day totals into a saved file or a published graph
   const dirty = Object.assign({}, sample, { daily: [{ day: '2026-12-01', agents: '3', turns: 'SECRET-MARKER', human: -4, agent: 1e12, auto: 2.4, note: 'SECRET-MARKER' },
     { day: 'SECRET-MARKER', agents: 1 }, null, 'SECRET-MARKER'].concat(Array.from({ length: 500 }, (_, k) => ({ day: '2027-01-01', agents: k }))) });
   const kept = Swarm.clean(dirty, { names: true }).daily;
