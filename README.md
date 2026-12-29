@@ -169,7 +169,7 @@ With no OAuth settings it serves the tool and the study and makes no mention of 
 | Tan line | Notifications from background tasks and scheduled runs. |
 | Block at the top | A project. Width follows the prompts typed into it. The four largest are shown; the rest are grouped as "Other". |
 | Models line | Every model that ran an agent, with the number of agents. An agent that used several models counts under the one that took most of its turns. |
-| Charts over time | Days are counted in UTC. A message is "from other agents" when an agent sent it: a subagent's task and its result, or a prompt an orchestrator delivered. Messages between threads that only an orchestrator's records know about carry no date, so the map can count more messages than these charts. |
+| Charts over time | Days are counted in UTC. A message is "from other agents" when an agent sent it: a subagent's task and its result, or a prompt an orchestrator delivered. Prompts and messages that only an orchestrator's records know about carry no date, so the map can count more of them than these charts do. |
 | Colour | The agent's project. With `--color model` (or "Colour by model" on the page) it is the agent's model instead: the five most used get a colour each, the rest are grey. |
 
 Known limits:
