@@ -514,9 +514,12 @@
   /* a round number at or above v, and how many equal steps to it give whole-number gridlines */
   function axisTop(v) {
     if (!(v > 0)) return { top: 1, steps: 1 };
-    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10 + 1e-9)), f = v / p, top = p * 10, steps = 1;
-    [1, 2, 2.5, 3, 4, 5, 6, 8, 10].some(function (c) { if (c >= f - 1e-9 && (p >= 10 || c % 1 === 0)) { top = c * p; return true; } return false; });
-    [4, 5, 3, 2].some(function (n) { if (top % n === 0) { steps = n; return true; } return false; });
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10 + 1e-9)), f = v / p, top = p * 10, steps = 5;
+    [[1, 4], [1.5, 3], [2, 4], [2.5, 5], [3, 3], [4, 4], [5, 5], [6, 3], [8, 4], [10, 5]].some(function (c) {
+      if (c[0] < f - 1e-9 || (p < 10 && c[0] % 1)) return false;
+      top = c[0] * p; steps = c[1]; return true;
+    });
+    if (top % steps) steps = [5, 2, 1].filter(function (n) { return top % n === 0; })[0];
     return { top: top, steps: steps };
   }
   /* the days as they will be drawn: one per day, or one per week when there are too many days to show */
