@@ -8,7 +8,7 @@ Draw a network map of your AI agent activity: every agent that worked for you, w
 
 ## Use it
 
-**In the browser:** open <https://agent-swarm-graph.up.railway.app>, add your session folders, and download the picture. Add one folder per tool and per account; they add up into one picture. Making a graph there adds its counts, with no names, to a study of how people use their agents; the page asks you first. Signing in is optional and is only for publishing a finished graph to a public link. See [The hosted site](#the-hosted-site).
+**In the browser:** open <https://myswarm.jwalk.dev>, add your session folders, and download the picture. Add one folder per tool and per account; they add up into one picture. Making a graph there adds its counts, with no names, to a study of how people use their agents; the page asks you first. Signing in is optional and is only for publishing a finished graph to a public link. See [The hosted site](#the-hosted-site).
 
 **With no server at all:** <https://baiqnbaiqn.github.io/agent-swarm-graph/> is the same tool as static files. It has no sign-in and no study, and cannot send anything anywhere.
 
@@ -85,7 +85,7 @@ Your session files are read on your own computer, by the command line or by your
 
 ## The hosted site
 
-<https://agent-swarm-graph.up.railway.app> is the same tool with a small server behind it (`hosted/`). The graph is still made in your browser by the same `swarm.js`, and session files are still never uploaded. The server adds three things a static page cannot do.
+<https://myswarm.jwalk.dev> is the same tool with a small server behind it (`hosted/`). The graph is still made in your browser by the same `swarm.js`, and session files are still never uploaded. The server adds three things a static page cannot do.
 
 | | What it is for | When anything is sent |
 |---|---|---|
