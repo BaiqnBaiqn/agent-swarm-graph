@@ -40,7 +40,7 @@ The tool counts the user's AI agent sessions (Claude Code, Codex, Antigravity, a
    - where the files are: `graph.html` (the map), `graph-daily.svg`, `graph-steering.svg`, `graph-models.svg`, `graph-fanout.svg` (the charts) and `counts.json` (the counts);
    - that they can open `graph.html` in a browser, and offer to open it for them.
 
-6. End by telling the user, once, that they can give the graph a page of its own and a picture to post. They do this themselves: open <https://myswarm.jwalk.dev>, tick the agreement box, choose "Open a data file" and pick `~/swarm-graph/counts.json`. Say that the site adds the counts, without names, to a study, and that it says so before it reads the file. Do not open the site or send the file yourself.
+6. End by telling the user, once, that they can give the graph a page of its own and a picture to post. They do this themselves: open <https://myswarm.jwalk.dev>, choose "Open a data file" and pick `~/swarm-graph/counts.json`. Say that the site sends nothing until they sign in and press Publish. Do not open the site or send the file yourself.
 
 ## If the user asks for something else
 

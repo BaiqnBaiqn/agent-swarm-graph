@@ -11,7 +11,8 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createApp } from '../src/app.mjs';
 import { PROVIDERS, seal } from '../src/auth.mjs';
-import { SCHEMA } from '../src/store.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { SCHEMA, openStore } from '../src/store.mjs';
 import { fontsWork } from '../src/picture.mjs';
 import { draw } from '../src/draw.mjs';
 
@@ -61,7 +62,7 @@ async function site(t, extra = {}) {
     providers: { github: { clientId: 'gh-client-id', clientSecret: SECRETS.github }, google: { clientId: 'go-client-id', clientSecret: SECRETS.google } },
   }, extra));
   t.after(() => { server.closeAllConnections(); server.close(); app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const everythingStored = () => JSON.stringify(['users', 'graphs', 'study'].map((name) => app.store.raw.prepare('SELECT * FROM ' + name).all()
+  const everythingStored = () => JSON.stringify(['users', 'graphs'].map((name) => app.store.raw.prepare('SELECT * FROM ' + name).all()
     .map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof Uint8Array ? '(picture, ' + v.length + ' bytes)' : v])))));
   return { app, base, world, clock, everythingStored };
 }
@@ -105,7 +106,7 @@ test('a signed-out visitor gets the sample, the tool and the policy, and no cook
 });
 
 test('a visitor who arrives by another name for the site is sent on to its one address', async (t) => {
-  // catches: the site served under two names, where the second has no working cookies, Publish or study; and a redirect that can be aimed at another site
+  // catches: the site served under two names, where the second has no working cookies or Publish; and a redirect that can be aimed at another site
   const s = await site(t), port = new URL(s.base).port;
   const ask = (method, where, hostName) => new Promise((done, fail) => {
     const req = http.request({ host: '127.0.0.1', port, method, path: where, headers: { host: hostName } }, (res) => { res.resume(); res.on('end', () => done(res)); });
@@ -116,7 +117,7 @@ test('a visitor who arrives by another name for the site is sent on to its one a
   assert.equal((await ask('GET', '//evil.example/x', 'old-name.example')).headers.location.startsWith(s.base + '/'), true, 'the redirect always points at this site');
   assert.equal((await ask('GET', '/healthz', 'healthcheck.example')).statusCode, 200, 'the host\'s health check is answered under any name');
   assert.equal((await ask('GET', '/gallery', new URL(s.base).host.toUpperCase())).statusCode, 200, 'the site\'s own name, in any letter case, is served');
-  assert.equal((await ask('POST', '/api/study', 'old-name.example')).statusCode, 403, 'nothing is accepted under the other name');
+  assert.equal((await ask('POST', '/api/graphs', 'old-name.example')).statusCode, 403, 'nothing is accepted under the other name');
 });
 
 test('the hosted page has every control its scripts look up', async (t) => {
@@ -225,7 +226,7 @@ test('publishing needs a sign-in, and a request from another site is refused', a
   assert.equal((await publish(b, {})).status, 401);
   await signIn(b, s, 'github', 31);
   const id = (await (await publish(b, {})).json()).id;
-  for (const where of ['/api/graphs', '/g/' + id + '/delete', '/me/delete', '/auth/signout', '/api/study']) {
+  for (const where of ['/api/graphs', '/g/' + id + '/delete', '/me/delete', '/auth/signout']) {
     assert.equal((await b.go(where, { method: 'POST', origin: 'https://elsewhere.example', body: { data: sample } })).status, 403, where);
     assert.equal((await b.go(where, { method: 'POST', origin: null, body: { data: sample } })).status, 403, where + ' with no Origin');
   }
@@ -312,20 +313,16 @@ test('only the person who published a graph can delete it, and then it is gone e
   assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 0);
 });
 
-test('an administrator can delete any graph; nobody else gets the study file', async (t) => {
+test('an administrator can delete any graph', async (t) => {
+  // catches: the setting that names administrators doing nothing, so a reported graph cannot be taken down
   const s = await site(t, { adminIds: ['uADMIN'] }), maker = browser(s.base), admin = browser(s.base);
   await signIn(maker, s, 'github', 1); await signIn(admin, s, 'github', 2);
   // make the second user the administrator named in the settings
   s.app.store.raw.prepare("UPDATE users SET id = 'uADMIN' WHERE id = (SELECT id FROM users ORDER BY rowid DESC LIMIT 1)").run();
   admin.jar.set('session', seal(SECRETS.sessionSecret, { u: 'uADMIN' }, 3600, s.clock.ms));
-  await maker.go('/api/study', { method: 'POST', body: { data: sample } });
   const { id } = await (await publish(maker, {})).json();
   assert.equal((await admin.go('/g/' + id + '/delete', { method: 'POST' })).status, 303);
   assert.equal((await maker.go('/g/' + id)).status, 404);
-  const file = await admin.go('/admin/study.jsonl'), lines = (await file.text()).trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(file.status, 200); assert.equal(lines.length, 1); assert.equal(lines[0].data.agents.length, sample.agents.length);
-  assert.equal((await maker.go('/admin/study.jsonl')).status, 404);
-  assert.equal((await browser(s.base).go('/admin/study.jsonl')).status, 404);
 });
 
 test('deleting an account removes its graphs and ends every session it had', async (t) => {
@@ -335,7 +332,7 @@ test('deleting an account removes its graphs and ends every session it had', asy
   assert.equal((await b.go('/me/delete', { method: 'POST' })).status, 303);
   assert.equal((await b.go('/g/' + id)).status, 404);
   assert.equal((await elsewhere.go('/me')).status, 303, 'the same account signed in on another device is signed out too');
-  assert.equal(s.everythingStored(), '[[],[],[]]');
+  assert.equal(s.everythingStored(), '[[],[]]');
 });
 
 test('the limits hold: graphs per account, per hour, agents in a graph, size of a request', async (t) => {
@@ -387,14 +384,11 @@ test('if the drawing process cannot be started, the request fails at once and gi
 
 test('requests sent at the same moment cannot slip past a limit together', async (t) => {
   // catches: several requests each passing the limit check before any of them has been stored
-  const s = await site(t, { limits: { perUser: 1, studyPerDay: 1, atOnce: 8 } }), b = browser(s.base);
+  const s = await site(t, { limits: { perUser: 1, atOnce: 8 } }), b = browser(s.base);
   await signIn(b, s, 'github', 42);
   const published = await Promise.all([1, 2, 3, 4].map((k) => publish(b, { seed: k })));
   assert.equal(published.filter((r) => r.status === 201).length, 1, published.map((r) => r.status).join(' '));
   assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM graphs').get().n, 1);
-  const added = await Promise.all([1, 2, 3, 4].map((k) => b.go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] } } })));
-  assert.equal(added.filter((r) => r.status === 201).length, 1, added.map((r) => r.status).join(' '));
-  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM study').get().n, 1);
   // and a burst larger than the site takes on at once is turned away, not queued
   const few = await site(t, { limits: { atOnce: 1 } }), c = browser(few.base), d = browser(few.base);
   await signIn(c, few, 'github', 1); await signIn(d, few, 'github', 2);
@@ -439,18 +433,18 @@ test('an upload that dawdles is dropped and holds nobody else up', async (t) => 
   // catches: a few connections that send a byte and then stall, each holding one of the site's few places
   const s = await site(t, { limits: { uploadMs: 300, uploadsAtOnce: 2 } });
   const net = await import('node:net'), port = new URL(s.base).port;
-  const stall = () => new Promise((resolve) => {
-    const sock = net.connect(+port, '127.0.0.1', () => sock.write('POST /api/study HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: ' + s.base + '\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n{"data":'));
+  const visitor = async (account) => { const b = browser(s.base); await signIn(b, s, 'github', account); return b; };
+  const stall = (b) => new Promise((resolve) => {
+    const sock = net.connect(+port, '127.0.0.1', () => sock.write('POST /api/graphs HTTP/1.1\r\nHost: 127.0.0.1:' + port + '\r\nOrigin: ' + s.base + '\r\nCookie: session=' + b.jar.get('session') + '\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n{"data":'));
     let got = ''; const started = Date.now();
     sock.on('data', (d) => { got += d; }); sock.on('error', () => {});
     sock.on('close', () => resolve({ ms: Date.now() - started, status: got.slice(9, 12) }));
   });
-  const stalled = [stall(), stall()];
+  const third = await visitor(3), stalled = [stall(await visitor(1)), stall(await visitor(2))];
   await new Promise((r) => setTimeout(r, 100));
-  const add = (k) => browser(s.base).go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] } } });
-  assert.equal((await add(1)).status, 503, 'while both places are taken, a third upload is turned away at once');
+  assert.equal((await publish(third, {})).status, 503, 'while both places are taken, a third upload is turned away at once');
   for (const r of await Promise.all(stalled)) { assert.ok(r.ms < 2000, 'dropped after ' + r.ms + ' ms'); assert.equal(r.status, '408'); }
-  assert.equal((await add(2)).status, 201, 'and the places are free again');
+  assert.equal((await publish(third, {})).status, 201, 'and the places are free again');
 });
 
 test('one account cannot use more than its share of space', async (t) => {
@@ -480,81 +474,38 @@ test('a published page shows the charts, drawn from the stored counts with no na
   assert.equal(stored.daily.length, sample.daily.length, 'the totals for each day are stored with the graph');
 });
 
-/* ---------- the study ---------- */
-test('the study takes numbers from anyone, keeps no names and nothing about who sent them', async (t) => {
-  // catches: names reaching the study when names are on, a contribution tied to an account, the same numbers counted twice
+/* ---------- nothing is collected ---------- */
+test('making a graph sends nothing: Publish is the only way the site takes numbers', async (t) => {
+  // catches: usage collection coming back (a study route, a consent box, a download of what was gathered) while the pages say nothing is sent
   const s = await site(t), b = browser(s.base);
-  await signIn(b, s, 'github', 90210);                         // signed in, and with names in the data
-  const first = await b.go('/api/study', { method: 'POST', body: { data: sample, names: true } });
-  assert.equal(first.status, 201);
-  const { added, remove } = await first.json();
-  assert.ok(added && remove.startsWith(s.base + '/study/'));
-  const rows = s.app.store.raw.prepare('SELECT * FROM study').all();
-  assert.equal(rows.length, 1);
-  assert.deepEqual(Object.keys(rows[0]).sort(), ['created', 'data', 'digest', 'id'], 'no account column');
-  assert.match(rows[0].created, /^\d{4}-\d\d-\d\d$/);
-  for (const g of sample.groups) assert.ok(!rows[0].data.includes(g.name));
-  for (const a of sample.agents) assert.ok(!rows[0].data.includes(a.label));
-  const userId = s.app.store.raw.prepare('SELECT id FROM users').get().id;
-  assert.ok(!JSON.stringify(rows).includes(userId) && !JSON.stringify(rows).includes('90210'));
-  assert.equal(Swarm.render(JSON.parse(rows[0].data), {}).stats.agents, sample.agents.length, 'the numbers are complete enough to redraw the picture');
-  assert.equal(Swarm.charts(JSON.parse(rows[0].data)).length, 4, 'and every chart');
-  // a visitor with no account can add too, is given no cookie, and the same numbers are kept once
-  const anon = browser(s.base), second = await anon.go('/api/study', { method: 'POST', body: { data: sample } });
-  assert.equal(second.status, 200); assert.deepEqual(await second.json(), { added: false });
-  assert.equal(anon.jar.size, 0);
-  // the link removes it, for whoever holds the link
-  const where = new URL(remove).pathname;
-  assert.equal((await anon.go(where)).status, 200);
-  assert.equal((await anon.go(where + '/delete', { method: 'POST' })).status, 200);
-  assert.equal(s.app.store.raw.prepare('SELECT COUNT(*) AS n FROM study').get().n, 0);
-  assert.equal((await anon.go(where)).status, 404);
+  await signIn(b, s, 'github', 7);
+  for (const where of ['/api/study', '/api/usage', '/api/stats']) assert.equal((await b.go(where, { method: 'POST', body: { data: sample } })).status, 404, where);
+  assert.equal(s.everythingStored(), JSON.stringify([s.app.store.raw.prepare('SELECT * FROM users').all(), []]), 'only the sign-in was stored');
+  const home = await (await b.go('/')).text(), privacy = await (await b.go('/privacy')).text();
+  assert.ok(!/id="(folder|file)"[^>]*disabled/.test(home) && !home.includes('id="agree"'), 'the folder and file buttons work with nothing to agree to');
+  for (const [name, text] of [['home', home], ['privacy', privacy], ['publish.js', repo('hosted/public/publish.js')], ['README', repo('README.md')]]) assert.ok(!/\bstudy\b/i.test(text), name + ' still speaks of a study');
+  assert.ok(privacy.includes('Making a graph sends nothing and stores nothing here.'));
 });
 
-test('a visitor must agree to the study before the page reads their files, and the page says what is stored', async (t) => {
-  // catches: the folder buttons working before the box is ticked, the sample being sent, or the agreement text losing what it promises
-  const s = await site(t), home = await (await browser(s.base).go('/')).text(), src = repo('hosted/public/publish.js');
-  assert.ok(home.indexOf('id="agree"') > 0 && home.indexOf('id="agree"') < home.indexOf('id="folder"'), 'the box comes before the folder button');
-  assert.ok(!/id="agree"[^>]*checked/.test(home), 'the box starts empty');
-  for (const words of ['Sent and stored:', 'Never sent:', 'Not linked to you.', 'removes them again', 'Rather share nothing?']) assert.ok(home.includes(words), words);
-  assert.ok(src.includes("$(id).disabled = !agree.checked"), 'the folder and file inputs are off until the box is ticked');
-  assert.ok(src.includes("if (busy || !shown || shown.sample || !agree.checked) return;"), 'nothing goes to the study without the tick, and the sample never does');
-  assert.ok(!home.includes('Add my numbers to the study'), 'the old optional button is gone, so the page does not describe a choice it no longer offers');
-});
-
-test('newer numbers replace the entry the same visitor sent before, and nothing else', async (t) => {
-  // catches: one person counted once per period they tried; an entry lost when the same numbers are sent twice; "replaces" removing with a made-up id
-  const s = await site(t), b = browser(s.base);
-  const one = (k, replaces) => b.go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] }, replaces } });
-  const ids = () => s.app.store.raw.prepare('SELECT id FROM study ORDER BY id').all().map((r) => r.id);
-  const first = await (await one(1)).json(), other = await (await one(7)).json();
-  const second = await (await one(2, first.id)).json();
-  assert.ok(second.added && second.remove.endsWith('/study/' + second.id));
-  assert.deepEqual(ids(), [other.id, second.id].sort(), 'the first entry is gone, the stranger\'s is untouched');
-  // the same numbers again, naming their own entry: it must stay
-  assert.deepEqual(await (await one(2, second.id)).json(), { added: false });
-  assert.deepEqual(ids(), [other.id, second.id].sort());
-  // an id that is not one is ignored
-  for (const bad of ['', 'x', '../users', { id: second.id }, 'a'.repeat(40)]) assert.equal((await one(100 + ids().length + String(bad).length, bad)).status, 201);
-  assert.ok(ids().includes(second.id) && ids().includes(other.id));
-});
-
-test('the study stops taking numbers at its daily limit and starts again the next day', async (t) => {
-  // catches: a flood filling the disk, since the study needs no sign-in
-  const s = await site(t, { limits: { studyPerDay: 2 } }), b = browser(s.base);
-  const one = (k) => b.go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] } } });
-  assert.equal((await one(1)).status, 201); assert.equal((await one(2)).status, 201); assert.equal((await one(3)).status, 429);
-  s.clock.ms += 86400_000;
-  assert.equal((await one(3)).status, 201);
+test('a database from when the site ran a study loses those numbers when it is opened', (t) => {
+  // catches: counts gathered under the old terms staying on the disk after the site says it keeps none
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-old-')), file = path.join(dir, 'site.db');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE study (id TEXT PRIMARY KEY, created TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, data TEXT NOT NULL); INSERT INTO study VALUES ('abcdefghijkl', '2026-12-28', 'd', '{\"agents\":[]}');");
+  old.close();
+  const store = openStore(file);
+  assert.deepEqual(store.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r) => r.name), ['graphs', 'users']);
+  store.close();
 });
 
 /* ---------- the promises, checked against the code ---------- */
-test('the only script that sends anything is publish.js, and only to this site\'s two addresses', () => {
+test('the only script that sends anything is publish.js, and only to this site\'s one address', () => {
   // catches: a network call added anywhere in the page, or one that points somewhere else
   const src = repo('hosted/public/publish.js');
   assert.equal((src.match(/fetch\(/g) || []).length, 1, 'one place where anything is sent');
-  assert.deepEqual([...src.matchAll(/send\('([^']+)'/g)].map((m) => m[1]).sort(), ['/api/graphs', '/api/study']);
-  assert.ok(src.includes("data: Swarm.clean(shown.data, { names: shown.names })") && src.includes("var data = Swarm.clean(shown.data, { names: false })"), 'what is sent comes out of Swarm.clean');
+  assert.deepEqual([...src.matchAll(/send\('([^']+)'/g)].map((m) => m[1]).sort(), ['/api/graphs']);
+  assert.ok(src.includes("data: Swarm.clean(shown.data, { names: shown.names })"), 'what is sent comes out of Swarm.clean');
   for (const api of ['XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'http://', 'https://', 'eval(', 'document.write', 'window.open', 'postMessage', '.src', 'location.']) assert.ok(!src.includes(api), 'publish.js contains ' + api);
   // the files that read session data are the static page's, which the main test file keeps free of network calls
   for (const f of ['swarm.js', 'app.js']) assert.ok(!repo(f).includes('fetch('), f);
@@ -572,7 +523,7 @@ test('what the README says is stored is what the database can hold', () => {
   // catches: a column added to the database without the privacy statement saying so
   const readme = repo('README.md'), section = readme.slice(readme.indexOf('## The hosted site'), readme.indexOf('## How it counts'));
   const tables = [...SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)].map((m) => [m[1], [...m[2].matchAll(/^\s+(\w+)\s+(?:TEXT|INTEGER|BLOB)/gm)].map((c) => c[1])]);
-  assert.deepEqual(tables.map((x) => x[0]), ['users', 'graphs', 'study']);
+  assert.deepEqual(tables.map((x) => x[0]), ['users', 'graphs']);
   for (const [table, columns] of tables) for (const c of columns) assert.ok(section.includes('`' + table + '.' + c + '`'), 'README does not mention ' + table + '.' + c);
   assert.equal(PROVIDERS.github.scope, ''); assert.equal(PROVIDERS.google.scope, 'openid');
   assert.ok(section.includes('no scope') && section.includes('`openid`'));

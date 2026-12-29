@@ -1,11 +1,9 @@
 /* The hosted site: one request handler, no framework.
  *
  * The graph is made in the visitor's browser by ../../swarm.js, exactly as on the static page. This
- * server adds what a static page cannot do: sign-in, publishing a finished graph to a public link, and
- * taking each graph's numbers into a study, which a visitor agrees to before the page will read their
- * files. It never receives session files. Two requests carry data: POST /api/graphs when Publish is
- * pressed, and POST /api/study when a visitor who agreed draws a graph of their own. What they carry is
- * passed through Swarm.clean again before anything is stored. */
+ * server adds what a static page cannot do: sign-in, and publishing a finished graph to a public link.
+ * It never receives session files. One request carries data: POST /api/graphs, when a signed-in visitor
+ * presses Publish. What it carries is passed through Swarm.clean again before anything is stored. */
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -33,13 +31,11 @@ export const LIMITS = {
   atOnce: 2,              // graphs being drawn at the same moment
   uploadMs: 10_000,       // a graph's counts must arrive within this, start to finish
   uploadsAtOnce: 16,
-  studyPerDay: 400,       // new entries a day across everyone: the study takes no sign-in, so this is what stops a flood
-  diskBytes: 800_000_000, // stop taking new graphs and numbers before the 1 GB disk fills; raise it with the disk
+  diskBytes: 800_000_000, // stop taking new graphs before the 1 GB disk fills; raise it with the disk
   labelChars: 80,
   titleChars: 120,
 };
 const SESSION_DAYS = 30, SIGNIN_MINUTES = 10, PAGE_SIZE = 24;
-const STUDY_ID = /^[\w-]{12,24}$/;
 
 /* Sent with every response. connect-src 'self' is the hosted page's version of the static page's
  * connect-src 'none': the browser may talk to this site and to nothing else. */
@@ -212,26 +208,6 @@ export function createApp(config) {
     try { return Swarm.charts(JSON.parse(store.counts(id).data)); } catch (err) { return []; }
   }
 
-  /* ---------- the study: numbers only, from anyone, tied to no one ---------- */
-  async function addToStudy(req, res) {
-    const today = new Date(now()).toISOString().slice(0, 10);
-    const enough = () => { if (store.studyOn(today) >= limits.studyPerDay) throw new Refusal(429, 'The study has taken all it can for today, so these numbers were not stored.'); };
-    enough();
-    const sent = await readGraph(req);
-    const data = JSON.stringify(cleaned(sent.data, false));   // names are left out whatever was sent
-    const id = randomId(12), digest = crypto.createHash('sha256').update(data).digest('hex');
-    // nothing below waits, so the limits are checked and the row written as one step
-    enough();
-    if (diskUsed() + data.length >= limits.diskBytes) throw full();
-    const added = store.addStudy({ id, created: today, digest, data });
-    /* A visitor who changes the period or adds a folder sends new numbers and names the entry they
-     * replace, so one person's graph is in the study once. Naming an entry is what its removal link
-     * does, so this lets nobody remove what they could not remove already. The old entry goes only
-     * once the new one is in: if these same numbers were already stored, nothing is removed. */
-    if (added && typeof sent.replaces === 'string' && STUDY_ID.test(sent.replaces)) store.dropStudy(sent.replaces);
-    json(res, added ? 201 : 200, added ? { added: true, id, remove: origin + '/study/' + id } : { added: false });
-  }
-
   /* ---------- publishing ---------- */
   /* Both are keyed by the account's hash, not its id on this site, so deleting an account and signing
    * in again does not start a fresh count. They live in memory for an hour and are never written down. */
@@ -299,7 +275,7 @@ export function createApp(config) {
     if (req.method === 'GET' || req.method === 'HEAD') {
       /* One address only. A visitor who arrives by another name for this site (the host's own address
        * after a move to a custom domain, say) is sent on to the same page at the real one, where the
-       * cookies and the Publish and study requests work. The host's health check asks by a name of its
+       * cookies and Publish work. The host's health check asks by a name of its
        * own, so that one is answered here. */
       const asked = String(req.headers.host || '').toLowerCase();
       if (asked && asked !== host && where !== '/healthz') return redirect(res, origin + url.pathname + url.search, undefined, 308);
@@ -320,11 +296,6 @@ export function createApp(config) {
       if (where === '/me') return ctx.user ? page(res, 200, pages.account(ctx, { list: store.byUser(ctx.user.id), limit: limits.perUser })) : redirect(res, '/');
       if ((m = /^\/auth\/(github|google)$/.exec(where)) && providers.includes(m[1])) return startSignIn(res, m[1], url.searchParams);
       if ((m = /^\/auth\/(github|google)\/callback$/.exec(where)) && providers.includes(m[1])) return finishSignIn(res, ctx, m[1], url.searchParams);
-      if ((m = /^\/study\/([\w-]{12,24})$/.exec(where))) return store.study(m[1]) ? page(res, 200, pages.studyEntry(ctx, store.study(m[1]))) : notFound(res, ctx);
-      if (where === '/admin/study.jsonl') {
-        if (!ctx.isAdmin) return notFound(res, ctx);
-        return send(res, 200, 'application/x-ndjson; charset=utf-8', store.studyAll().map((r) => '{"id":' + JSON.stringify(r.id) + ',"added":"' + r.created + '","data":' + r.data + '}\n').join(''));
-      }
       if ((m = /^\/g\/([\w-]{6,24})$/.exec(where))) {
         const g = store.graph(m[1]);
         return g ? page(res, 200, pages.graphPage(ctx, g, chartsOf(g.id))) : notFound(res, ctx);
@@ -346,11 +317,6 @@ export function createApp(config) {
     if (req.method === 'POST') {
       if (!sameOrigin(req)) throw new Refusal(403, 'That request did not come from this site.');
       if (where === '/api/graphs') return publish(req, res, ctx);
-      if (where === '/api/study') return addToStudy(req, res);
-      if ((m = /^\/study\/([\w-]{12,24})\/delete$/.exec(where))) {
-        store.dropStudy(m[1]);
-        return page(res, 200, pages.message(ctx, { title: 'Removed', text: 'Those numbers are no longer in the study.' }));
-      }
       if (where === '/auth/signout') return redirect(res, '/', cookie(names.session, '', { maxAge: 0, secure }));
       if ((m = /^\/g\/([\w-]{6,24})\/delete$/.exec(where))) return removeGraph(res, ctx, m[1]);
       if (where === '/me/delete') {
