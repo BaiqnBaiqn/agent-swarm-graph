@@ -2,9 +2,10 @@
  *
  * The graph is made in the visitor's browser by ../../swarm.js, exactly as on the static page. This
  * server adds what a static page cannot do: sign-in, publishing a finished graph to a public link, and
- * taking a graph's numbers into a study when its maker offers them. It never receives session files.
- * Two requests carry data, POST /api/graphs and POST /api/study, each sent only when a button is pressed,
- * and what they carry is passed through Swarm.clean again before anything is stored. */
+ * taking each graph's numbers into a study, which a visitor agrees to before the page will read their
+ * files. It never receives session files. Two requests carry data: POST /api/graphs when Publish is
+ * pressed, and POST /api/study when a visitor who agreed draws a graph of their own. What they carry is
+ * passed through Swarm.clean again before anything is stored. */
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -32,12 +33,13 @@ export const LIMITS = {
   atOnce: 2,              // graphs being drawn at the same moment
   uploadMs: 10_000,       // a graph's counts must arrive within this, start to finish
   uploadsAtOnce: 16,
-  studyPerDay: 400,       // across everyone: the study takes no sign-in, so this is what stops a flood
+  studyPerDay: 400,       // new entries a day across everyone: the study takes no sign-in, so this is what stops a flood
   diskBytes: 800_000_000, // stop taking new graphs and numbers before the 1 GB disk fills; raise it with the disk
   labelChars: 80,
   titleChars: 120,
 };
 const SESSION_DAYS = 30, SIGNIN_MINUTES = 10, PAGE_SIZE = 24;
+const STUDY_ID = /^[\w-]{12,24}$/;
 
 /* Sent with every response. connect-src 'self' is the hosted page's version of the static page's
  * connect-src 'none': the browser may talk to this site and to nothing else. */
@@ -207,15 +209,21 @@ export function createApp(config) {
   /* ---------- the study: numbers only, from anyone, tied to no one ---------- */
   async function addToStudy(req, res) {
     const today = new Date(now()).toISOString().slice(0, 10);
-    const enough = () => { if (store.studyOn(today) >= limits.studyPerDay) throw new Refusal(429, 'The study has taken all it can for today. Please try again tomorrow.'); };
+    const enough = () => { if (store.studyOn(today) >= limits.studyPerDay) throw new Refusal(429, 'The study has taken all it can for today, so these numbers were not stored.'); };
     enough();
-    const data = JSON.stringify(cleaned((await readGraph(req)).data, false));   // names are left out whatever was sent
+    const sent = await readGraph(req);
+    const data = JSON.stringify(cleaned(sent.data, false));   // names are left out whatever was sent
     const id = randomId(12), digest = crypto.createHash('sha256').update(data).digest('hex');
     // nothing below waits, so the limits are checked and the row written as one step
     enough();
     if (diskUsed() + data.length >= limits.diskBytes) throw full();
     const added = store.addStudy({ id, created: today, digest, data });
-    json(res, added ? 201 : 200, added ? { added: true, remove: origin + '/study/' + id } : { added: false });
+    /* A visitor who changes the period or adds a folder sends new numbers and names the entry they
+     * replace, so one person's graph is in the study once. Naming an entry is what its removal link
+     * does, so this lets nobody remove what they could not remove already. The old entry goes only
+     * once the new one is in: if these same numbers were already stored, nothing is removed. */
+    if (added && typeof sent.replaces === 'string' && STUDY_ID.test(sent.replaces)) store.dropStudy(sent.replaces);
+    json(res, added ? 201 : 200, added ? { added: true, id, remove: origin + '/study/' + id } : { added: false });
   }
 
   /* ---------- publishing ---------- */

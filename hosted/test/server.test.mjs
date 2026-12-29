@@ -482,6 +482,34 @@ test('the study takes numbers from anyone, keeps no names and nothing about who 
   assert.equal((await anon.go(where)).status, 404);
 });
 
+test('a visitor must agree to the study before the page reads their files, and the page says what is stored', async (t) => {
+  // catches: the folder buttons working before the box is ticked, the sample being sent, or the agreement text losing what it promises
+  const s = await site(t), home = await (await browser(s.base).go('/')).text(), src = repo('hosted/public/publish.js');
+  assert.ok(home.indexOf('id="agree"') > 0 && home.indexOf('id="agree"') < home.indexOf('id="folder"'), 'the box comes before the folder button');
+  assert.ok(!/id="agree"[^>]*checked/.test(home), 'the box starts empty');
+  for (const words of ['Sent and stored:', 'Never sent:', 'Not linked to you.', 'removes them again', 'Rather share nothing?']) assert.ok(home.includes(words), words);
+  assert.ok(src.includes("$(id).disabled = !agree.checked"), 'the folder and file inputs are off until the box is ticked');
+  assert.ok(src.includes("if (busy || !shown || shown.sample || !agree.checked) return;"), 'nothing goes to the study without the tick, and the sample never does');
+  assert.ok(!home.includes('Add my numbers to the study'), 'the old optional button is gone, so the page does not describe a choice it no longer offers');
+});
+
+test('newer numbers replace the entry the same visitor sent before, and nothing else', async (t) => {
+  // catches: one person counted once per period they tried; an entry lost when the same numbers are sent twice; "replaces" removing with a made-up id
+  const s = await site(t), b = browser(s.base);
+  const one = (k, replaces) => b.go('/api/study', { method: 'POST', body: { data: { agents: [{ id: 'a', weight: k }] }, replaces } });
+  const ids = () => s.app.store.raw.prepare('SELECT id FROM study ORDER BY id').all().map((r) => r.id);
+  const first = await (await one(1)).json(), other = await (await one(7)).json();
+  const second = await (await one(2, first.id)).json();
+  assert.ok(second.added && second.remove.endsWith('/study/' + second.id));
+  assert.deepEqual(ids(), [other.id, second.id].sort(), 'the first entry is gone, the stranger\'s is untouched');
+  // the same numbers again, naming their own entry: it must stay
+  assert.deepEqual(await (await one(2, second.id)).json(), { added: false });
+  assert.deepEqual(ids(), [other.id, second.id].sort());
+  // an id that is not one is ignored
+  for (const bad of ['', 'x', '../users', { id: second.id }, 'a'.repeat(40)]) assert.equal((await one(100 + ids().length + String(bad).length, bad)).status, 201);
+  assert.ok(ids().includes(second.id) && ids().includes(other.id));
+});
+
 test('the study stops taking numbers at its daily limit and starts again the next day', async (t) => {
   // catches: a flood filling the disk, since the study needs no sign-in
   const s = await site(t, { limits: { studyPerDay: 2 } }), b = browser(s.base);
@@ -497,7 +525,7 @@ test('the only script that sends anything is publish.js, and only to this site\'
   const src = repo('hosted/public/publish.js');
   assert.equal((src.match(/fetch\(/g) || []).length, 1, 'one place where anything is sent');
   assert.deepEqual([...src.matchAll(/send\('([^']+)'/g)].map((m) => m[1]).sort(), ['/api/graphs', '/api/study']);
-  assert.ok(src.includes("data: Swarm.clean(shown.data, { names: shown.names })") && src.includes("data: Swarm.clean(shown.data, { names: false })"), 'what is sent comes out of Swarm.clean');
+  assert.ok(src.includes("data: Swarm.clean(shown.data, { names: shown.names })") && src.includes("var data = Swarm.clean(shown.data, { names: false })"), 'what is sent comes out of Swarm.clean');
   for (const api of ['XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'http://', 'https://', 'eval(', 'document.write', 'window.open', 'postMessage', '.src', 'location.']) assert.ok(!src.includes(api), 'publish.js contains ' + api);
   // the files that read session data are the static page's, which the main test file keeps free of network calls
   for (const f of ['swarm.js', 'app.js']) assert.ok(!repo(f).includes('fetch('), f);
