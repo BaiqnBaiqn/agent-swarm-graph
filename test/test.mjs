@@ -68,6 +68,7 @@ test('Claude Code reader counts agents, messages and prompts', () => {
 });
 
 test('a prompt a person typed counts as theirs however Claude Code marks it', () => {
+  // catches: typed prompts counted as automatic because they carry an origin, and prompts with a picture attached not counted at all
   const r = Swarm.claudeReader();
   const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
   r.addFile('projects/-home-alice-work-my-app/s2.jsonl', [
