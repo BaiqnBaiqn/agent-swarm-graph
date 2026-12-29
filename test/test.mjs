@@ -310,6 +310,19 @@ test('codenames typed on the page are what is drawn, saved and announced', () =>
   assert.ok(app.includes("if (sampleMode || !state.names) return data;"), 'with names hidden nothing is renamed, because nothing is shown');
 });
 
+test('the prompt for an agent is the same on the page and in the README, and the guide it names only uses real options', () => {
+  // catches: a prompt that points at a file that is gone, two prompts drifting apart, a guide telling an agent to run an option the tool does not have
+  const prompt = /<pre id="agent-prompt">([\s\S]*?)<\/pre>/.exec(read('index.html'))[1];
+  assert.ok(read('README.md').includes('```\n' + prompt + '\n```'), 'the README shows the same prompt');
+  assert.ok(prompt.includes('MAKE-MY-GRAPH.md') && prompt.includes('github.com/BaiqnBaiqn/agent-swarm-graph') && /Send nothing anywhere/.test(prompt) && /names hidden/.test(prompt));
+  const guide = read('MAKE-MY-GRAPH.md'), cli = read('cli.mjs');
+  const used = new Set([...guide.matchAll(/(?:^|[\s`])(--[a-z0-9-]+)/g)].map((m) => m[1]));
+  assert.ok(used.size >= 8, 'the guide names its options');
+  for (const flag of used) if (flag !== '--depth' && flag !== '--version') assert.ok(cli.includes("'" + flag.slice(2) + "'") , 'the tool has no option ' + flag);
+  for (const rule of ['Send nothing anywhere', 'Leave names hidden', 'Only read']) assert.ok(guide.includes(rule), rule);
+  assert.ok(read('app.js').includes("$('agent-prompt').textContent"), 'the copy button copies the prompt that is on the page');
+});
+
 test('no code path can send data anywhere', () => {
   const banned = ['fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'EventSource', 'importScripts', 'import(', 'RTCPeerConnection',
     'window.open', 'location.assign', 'location.replace', 'location.href', 'postMessage', 'https://', 'document.write', 'eval('];

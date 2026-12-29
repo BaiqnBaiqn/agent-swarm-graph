@@ -12,6 +12,16 @@ Draw a network map of your AI agent activity: every agent that worked for you, w
 
 **With no server at all:** <https://baiqnbaiqn.github.io/agent-swarm-graph/> is the same tool as static files. It has no sign-in and no study, and cannot send anything anywhere.
 
+**By asking your agent:** paste this into Claude Code, Codex or any coding agent on your computer. It clones this repository, follows [MAKE-MY-GRAPH.md](MAKE-MY-GRAPH.md), and writes the map, the charts and a counts file to `~/swarm-graph`. Nothing is sent anywhere.
+
+```
+Make my agent swarm graph with https://github.com/BaiqnBaiqn/agent-swarm-graph
+Clone it and follow MAKE-MY-GRAPH.md in it. It counts my AI agent sessions on this computer and draws them; it needs Node and nothing else.
+Send nothing anywhere and leave names hidden unless I ask for them. When you finish, tell me the numbers and where the files are.
+```
+
+To see the result on the hosted site, choose "Open a data file" there and pick `~/swarm-graph/counts.json`.
+
 **On the command line** (Node 18 or newer, no install step, no dependencies):
 
 ```
@@ -215,7 +225,7 @@ node sample/make-sample.mjs   # rebuild the made-up sample
 cd hosted && npm install && npm test   # the hosted site, against a stand-in for GitHub and Google
 ```
 
-Files: `swarm.js` (reader, layout and drawing), `app.js` and `index.html` (the page), `cli.mjs` (command line), `hosted/` (the hosted site: `src/app.mjs` routes, `src/auth.mjs` sign-in, `src/store.mjs` storage, `src/pages.mjs` pages, `src/draw.mjs` and `src/picture.mjs` the pictures, `public/publish.js` the two buttons).
+Files: `MAKE-MY-GRAPH.md` (the steps an agent follows when asked for a graph), `swarm.js` (reader, layout and drawing), `app.js` and `index.html` (the page), `cli.mjs` (command line), `hosted/` (the hosted site: `src/app.mjs` routes, `src/auth.mjs` sign-in, `src/store.mjs` storage, `src/pages.mjs` pages, `src/draw.mjs` and `src/picture.mjs` the pictures, `public/publish.js` the two buttons).
 
 ## Credit
 

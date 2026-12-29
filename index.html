@@ -43,6 +43,13 @@
       <button class="btn" id="reset" type="button" hidden>Start over</button>
     </div>
     <p class="note">It reads Claude Code, Codex and Antigravity sessions, whichever model ran them. Add one folder per tool and per account; they add up into one picture.</p>
+    <div class="ask">
+      <p><strong>Or ask your agent.</strong> Paste this into Claude Code, Codex or any coding agent on your computer. It makes the map and the charts there, from every account, and writes a counts file. To see it here, choose "Open a data file" and pick that file.</p>
+      <pre id="agent-prompt">Make my agent swarm graph with https://github.com/BaiqnBaiqn/agent-swarm-graph
+Clone it and follow MAKE-MY-GRAPH.md in it. It counts my AI agent sessions on this computer and draws them; it needs Node and nothing else.
+Send nothing anywhere and leave names hidden unless I ask for them. When you finish, tell me the numbers and where the files are.</pre>
+      <div class="choices"><button class="btn" id="copy-prompt" type="button">Copy the prompt</button></div>
+    </div>
     <details>
       <summary>Which folders?</summary>
       <p>They are hidden folders in your home folder. Add each one you have:</p>
@@ -57,8 +64,8 @@
     </details>
     <details>
       <summary>Using T3 Code?</summary>
-      <p>T3 Code starts many agents as separate sessions, and only its own records say which agent started which. This page cannot read those records, so here those agents appear as unconnected threads. For the complete picture, run this once on your computer, then use "Open a data file" with the file it writes:</p>
-      <p><code>node cli.mjs --t3 --json counts.json</code></p>
+      <p>T3 Code starts many agents as separate sessions, and only its own records say which agent started which. This page cannot read those records, so from a folder those agents appear as unconnected threads. For the complete picture use "Ask your agent" above, or run this yourself and open the file it writes with "Open a data file":</p>
+      <p><code>node cli.mjs --all --t3 --json counts.json</code></p>
       <p>The command finds every account's folder from T3 Code's settings, reads all of them, and adds who started whom. The <a href="https://github.com/BaiqnBaiqn/agent-swarm-graph#t3-code" rel="noopener">README</a> has the details.</p>
     </details>
     <p id="status" role="status" aria-live="polite"></p>

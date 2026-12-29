@@ -179,6 +179,12 @@
     status('Showing made-up sample data.'); draw();
   });
   if (location.hash === '#sample') $('sample').click();
+  /* The prompt is text already on this page; copying it puts it on the clipboard and nowhere else. */
+  $('copy-prompt').addEventListener('click', function () {
+    var text = $('agent-prompt').textContent, said = function (t) { status(t); };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { said('Prompt copied. Paste it into your agent.'); }, function () { said('Select the prompt and copy it.'); });
+    else said('Select the prompt and copy it.');
+  });
   $('reset').addEventListener('click', function () {
     reader = null; fixed = null; current = null; folders = 0; $('reset').hidden = true; $('result').hidden = true; ownData(); announce(null); status('Cleared. Add a folder to start again.');
   });
