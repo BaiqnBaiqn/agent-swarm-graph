@@ -942,5 +942,5 @@
     return { wants: wants, addFile: addFile, open: open, finish: finish };
   }
 
-  return { render: render, charts: charts, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.4.0' };
+  return { render: render, charts: charts, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.4.1' };
 });
