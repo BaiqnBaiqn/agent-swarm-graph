@@ -36,6 +36,9 @@ select, input[type="text"] { font: inherit; font-size: 15px; padding: 8px 10px; 
 .graph { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 0 0 14px; background: var(--paper); }
 .graph svg { display: block; width: 100%; height: auto; }
 .note { color: var(--mute); font-size: 14px; }
+.ask { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px 2px; margin: 0 0 14px; }
+.ask p { margin: 0 0 10px; }
+.ask pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; line-height: 1.5; background: var(--wash); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #rename { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
 #rename h3 { font-size: 15px; font-weight: 600; margin: 14px 0 6px; }
 #rename label.check { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; }
