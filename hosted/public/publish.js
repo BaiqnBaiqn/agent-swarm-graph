@@ -1,15 +1,18 @@
-/* The hosted site's two buttons that send something. This is the only script on the site that makes a
- * request, and each request is the cleaned counts of the graph on screen, sent to this site, when its
- * button is pressed: "Publish this graph" and "Add my numbers to the study".
+/* The hosted site's part of the page, and the only script on the site that makes a request. It sends
+ * two things, both to this site and both the cleaned counts of the graph on screen:
+ *   - to the study, when a visitor who ticked "I agree" draws a graph of their own;
+ *   - to be published, when "Publish this graph" is pressed.
+ * Until the box is ticked the folder and file buttons are switched off, so nothing of a visitor's is read
+ * before they have agreed. The made-up sample needs no agreement and is never sent.
  * Session files are read by app.js and swarm.js, which contain no network calls; this file never sees
  * them. It learns which graph is on screen from an event app.js raises inside the page. */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var publishBox = $('publish'), studyBox = $('study');
+  var publishBox = $('publish'), studyBox = $('study'), agree = $('agree');
   var signedIn = !!document.body.dataset.user;
   var shown = null;            // what app.js last drew: { data, names, sample, title, seed, byModel, stats }
-  var KEEP = 'swarm-graph-in-progress';
+  var KEEP = 'swarm-graph-in-progress', AGREED = 'swarm-study-agreed', ENTRY = 'swarm-study-entry';
   function num(n) { return Math.round(n).toLocaleString('en-US'); }
 
   /* The one way anything leaves the page. */
@@ -31,15 +34,58 @@
       listed: !!($('pub-listed') && $('pub-listed').checked)
     };
   }
-  function forTheStudy() {
-    return { data: Swarm.clean(shown.data, { names: false }) };
+
+  /* ---------- the study ---------- */
+  /* The agreement is remembered in this browser. Without it the page reads nothing of the visitor's. */
+  function gate() {
+    ['folder', 'file'].forEach(function (id) {
+      $(id).disabled = !agree.checked;
+      document.querySelector('label[for="' + id + '"]').classList.toggle('off', !agree.checked);
+    });
+    $('agree-first').hidden = agree.checked;
+  }
+  try { agree.checked = localStorage.getItem(AGREED) === '1'; } catch (err) { /* storage is off: the box starts empty */ }
+  agree.addEventListener('change', function () {
+    try { if (agree.checked) localStorage.setItem(AGREED, '1'); else localStorage.removeItem(AGREED); } catch (err) { /* asked again next visit */ }
+    gate();
+  });
+  gate();
+
+  /* This tab's entry in the study, so that newer numbers replace it and its removal link survives sign-in. */
+  var entry = null, lastText = '', busy = false;
+  try { entry = JSON.parse(sessionStorage.getItem(ENTRY)); } catch (err) { entry = null; }
+  function studySays(text, withLink) {
+    $('study-status').textContent = text;
+    var link = $('study-link');
+    if (withLink && entry) { link.textContent = entry.remove; link.setAttribute('href', '/study/' + encodeURIComponent(entry.id)); }
+    $('study-done').hidden = !(withLink && entry);
+  }
+  function toTheStudy() {
+    if (busy || !shown || shown.sample || !agree.checked) return;
+    var data = Swarm.clean(shown.data, { names: false }), text = JSON.stringify(data);
+    if (text === lastText) return;            // a new headline or layout changes no numbers
+    var body = { data: data };
+    if (entry) body.replaces = entry.id;
+    busy = true;
+    send('/api/study', body, function (answer) {
+      busy = false; lastText = text;
+      if (answer.added) {
+        entry = { id: answer.id, remove: answer.remove };
+        try { sessionStorage.setItem(ENTRY, JSON.stringify(entry)); } catch (err) { /* the link is on screen */ }
+      }
+      studySays(answer.added || entry ? 'This graph\'s numbers are in the study. Thank you.' : 'These numbers were already in the study. Thank you.', true);
+      toTheStudy();                            // the graph may have changed while that was on its way
+    }, function (why) {
+      busy = false; lastText = text;
+      studySays(why || 'The numbers could not be sent, so nothing was stored.', false);
+    });
   }
 
   document.addEventListener('swarm:drawn', function (e) {
     shown = e.detail;
     var own = !!shown && !shown.sample;
     studyBox.hidden = !own;
-    $('study-done').hidden = true; $('study-status').textContent = ''; $('study-go').disabled = false;
+    if (own) toTheStudy();
     if (!publishBox) return;
     publishBox.hidden = !shown;
     if (!shown) return;
@@ -52,19 +98,6 @@
       num(s.a2a) + ' messages and ' + num(s.human) + ' prompts as numbers, ' +
       (shown.names ? 'with project names and thread titles.' : 'with project names and thread titles left out.') +
       ' No prompts, replies, code or file paths: the page never kept them.';
-  });
-
-  $('study-go').addEventListener('click', function () {
-    if (!shown || shown.sample) return;
-    var button = $('study-go'), status = $('study-status');
-    button.disabled = true; status.textContent = 'Adding…';
-    send('/api/study', forTheStudy(), function (answer) {
-      status.textContent = answer.added ? '' : 'These numbers were already in the study. Thank you.';
-      if (!answer.added) return;
-      var link = $('study-link');
-      link.textContent = answer.remove; link.setAttribute('href', new URL(answer.remove).pathname);
-      $('study-done').hidden = false;
-    }, function (why) { button.disabled = false; status.textContent = why || 'That did not work. Nothing was stored.'; });
   });
 
   if (!publishBox) return;

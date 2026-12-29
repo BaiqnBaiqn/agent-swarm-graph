@@ -90,6 +90,7 @@ export function home(ctx, { sampleSvg, tool, counts }) {
       <li><strong>Get the map.</strong> One circle per agent, grey lines for the messages between agents, green lines for the prompts you typed.</li>
       <li><strong>Keep it or post it.</strong> Download the picture${canPublish ? ', or sign in and publish it to a link with a preview that shows well in a post' : ''}.</li>
     </ol>
+    <p>Making a graph here adds its counts, with no names, to a study of how people use their agents. You are asked before the page reads anything.</p>
     <p><a class="btn primary" href="#make">Make yours</a> <a class="btn" href="/gallery">See the gallery</a></p>
   </section>
 
@@ -97,7 +98,8 @@ export function home(ctx, { sampleSvg, tool, counts }) {
     <h2>Your session files never leave your computer</h2>
     <ul>
       <li><strong>Nothing is uploaded to draw the graph.</strong> Your browser reads the files and draws the picture, signed in or not. It is the same code as the <a href="${STATIC_PAGE}" rel="noopener">offline page</a>.</li>
-      <li><strong>Nothing is sent unless you press a button that says so.</strong> There ${canPublish ? 'are two: Publish, and' : 'is one:'} Add my numbers to the study. Each lists what it sends before you press it.</li>
+      <li><strong>Your graph's counts go to a study, and you agree to that first.</strong> This site collects numbers on how people use their agents. The folder buttons stay switched off until you tick the box that says so. What is sent is counts with no names, tied to no account, and you get a link that removes them.</li>
+      <li><strong>Nothing else is sent${canPublish ? ' unless you press Publish' : ''}.</strong> ${canPublish ? 'Publish lists what it sends before you press it. ' : ''}The made-up sample needs no agreement and is never sent.</li>
       ${canPublish ? html`<li><strong>Publishing is your choice.</strong> It sends the finished graph's counts, the same file "Download the counts" saves: how much each agent did, who started whom, message counts and model names. Project names and thread titles are left out unless you turned names on.</li>
       <li><strong>Sign-in is only for publishing.</strong> The site asks GitHub or Google to confirm who you are and nothing else. It stores no name, no email and no access token, only a scrambled account number, so that you can find and delete your graphs later.</li>` : ''}
       <li><strong>This page talks to this site only.</strong> Its security policy makes the browser block requests to anywhere else. There are no analytics and no scripts from other sites.</li>
@@ -106,9 +108,26 @@ export function home(ctx, { sampleSvg, tool, counts }) {
     </ul>
   </section>
 
-  <div id="make">
+  <section class="step agree" id="make" aria-label="The study">
+    <h2>First: the study</h2>
+    <p>This site is part of a study of how people use their AI agents: how many, how deep, which models, how much is typed by hand. To make a graph here you agree that its numbers are stored for that study.</p>
+    <ul>
+      <li><strong>Sent and stored:</strong> for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; the message and prompt counts; the period; which tools the sessions came from.</li>
+      <li><strong>Never sent:</strong> your session files, project names, thread titles, prompts, replies, code or file paths. The names setting below makes no difference here.</li>
+      <li><strong>When:</strong> each time a graph of your own is drawn. If you change the period or add a folder, the new numbers replace the ones this tab sent before.</li>
+      <li><strong>Not linked to you.</strong> No sign-in is needed and nothing is stored about who sent them. You get a link that removes them again.</li>
+      <li><strong>Not shown on this site.</strong> The project's author reads the numbers and may publish findings from them, such as totals, averages and charts.</li>
+      <li><strong>Rather share nothing?</strong> The <a href="${STATIC_PAGE}" rel="noopener">offline page</a> is the same tool with no server behind it, and the sample below needs no agreement.</li>
+    </ul>
+    <label class="check"><input id="agree" type="checkbox"> I agree: add the numbers of the graphs I make here to the study</label>
+    <p class="note" id="agree-first">The folder and file buttons below switch on when you tick the box. The sample works without it.</p>
+  </section>
+
+  <div>
 ${raw(tool)}
   </div>
+
+  <p class="note" id="study" hidden><span id="study-status" role="status" aria-live="polite"></span> <span id="study-done" hidden>If you change your mind, this link removes them: <a id="study-link" href="/"></a></span></p>
 ${canPublish ? html`
   <section class="step" id="publish" hidden aria-label="Publish">
     <h2>3. Publish it <span class="optional">optional</span></h2>
@@ -130,20 +149,6 @@ ${canPublish ? html`
       </div>
     </div>
   </section>` : ''}
-
-  <section class="step" id="study" hidden aria-label="Help the study">
-    <h2>Help the study <span class="optional">optional</span></h2>
-    <p>This project is collecting numbers on how people use their agents: how many, how deep, which models, how much is typed by hand. Pressing the button adds this graph's numbers to that collection.</p>
-    <ul>
-      <li><strong>Sent:</strong> for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; the message and prompt counts; the period.</li>
-      <li><strong>Never sent:</strong> project names, thread titles, prompts, replies, code or file paths. The names setting above makes no difference here.</li>
-      <li><strong>Not linked to you.</strong> No sign-in is needed, and nothing is stored about who added it. You get a link that removes it again.</li>
-      <li><strong>Not shown on this site.</strong> The project's author reads the numbers and may publish findings from them, such as totals, averages and charts.</li>
-    </ul>
-    <div class="choices"><button class="btn" id="study-go" type="button">Add my numbers to the study</button></div>
-    <p id="study-status" role="status" aria-live="polite"></p>
-    <p id="study-done" hidden>Added, thank you. If you change your mind, this link removes it: <a id="study-link" href="/"></a></p>
-  </section>
 
 ${raw(counts)}
 `;
@@ -241,7 +246,8 @@ export function privacy(ctx, { limits }) {
     <h2>Making a graph</h2>
     <ul>
       <li>Your session files are read by your browser, on your computer. They are never uploaded, whether or not you are signed in.</li>
-      <li>The page's security policy lets the browser talk to this site and nowhere else. The page's own code makes two kinds of request, each only when you press its button: Publish, and Add my numbers to the study.</li>
+      <li>Before the page will read a folder or a file you tick a box agreeing that the counts of the graphs you make are added to the study, described below. The made-up sample needs no agreement.</li>
+      <li>The page's security policy lets the browser talk to this site and nowhere else. The page's own code makes two kinds of request: your graph's counts to the study when the graph is drawn, and the same counts to be published when you press Publish.</li>
       <li>The pages load no analytics, no fonts, no scripts and no images from other sites.</li>
     </ul>
   </section>
@@ -260,10 +266,12 @@ export function privacy(ctx, { limits }) {
   <section>
     <h2>The study</h2>
     <ul>
-      <li>This project collects numbers on how people use their agents. Nothing is collected unless you press "Add my numbers to the study" under a graph you made. Publishing a graph does not add it to the study, and adding to the study does not publish anything.</li>
+      <li>This project collects numbers on how people use their agents, and making a graph on this site means taking part. You agree by ticking the box above the folder buttons, which stay switched off until you do. Your browser remembers the tick; untick it and the page stops sending.</li>
+      <li>When: each time a graph of your own is drawn. A new headline or layout sends nothing. A new period or another folder changes the numbers, so they are sent again and replace the ones that tab sent before.</li>
       <li>Sent and stored: the same cleaned counts as above, always with project names and thread titles left out, whatever the names setting says. That is, for each agent, how much it did, which agent started it, which numbered project it belongs to and its model id; message and prompt counts; the period; and which tools the sessions came from.</li>
       <li>Not stored: any account, sign-in, cookie or address. The numbers are not linked to you or to a published graph. The day they were added is kept.</li>
       <li>You are given a link that removes your numbers. Because nothing links them to you, that link is the only way to find them again.</li>
+      <li>Publishing a graph is separate: the study never makes anything public.</li>
       <li>The numbers are not shown on this site. The project's author reads them and may publish findings from them, such as totals, averages and charts.</li>
     </ul>
   </section>
@@ -284,7 +292,7 @@ export function privacy(ctx, { limits }) {
   </section>
   <section>
     <h2>No server at all</h2>
-    <p>The <a href="${STATIC_PAGE}" rel="noopener">offline page</a> and the <a href="${REPO}#use-it" rel="noopener">command line</a> make the same picture with no server and no sign-in.</p>
+    <p>The <a href="${STATIC_PAGE}" rel="noopener">offline page</a> and the <a href="${REPO}#use-it" rel="noopener">command line</a> make the same picture with no server, no sign-in and no study.</p>
   </section>
 `;
   return layout(ctx, { title: 'What this site stores · Agent swarm graph', description: 'Exactly what the hosted Agent swarm graph site stores and sends.', path: '/privacy', image: '/card.png', body });
