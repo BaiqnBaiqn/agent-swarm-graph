@@ -735,11 +735,22 @@
       sum.forEach(function (n, m) { if (n > bn || (n === bn && m < best)) { best = m; bn = n; } });
       return best;
     }
+    /* The opening words of a message a person or a program sent to the agent, or null when the line is not
+     * such a message (a tool's result). A prompt may carry pictures or files beside its words, or be a
+     * picture alone, so only a tool result rules a line out. */
     function isText(c) {
       if (typeof c === 'string') return c;
-      if (Array.isArray(c) && c.length && c.every(function (b) { return b && b.type === 'text'; })) return String(c[0].text || '');
-      return null;
+      if (!Array.isArray(c) || !c.length) return null;
+      var words = null;
+      for (var i = 0; i < c.length; i++) {
+        var b = c[i];
+        if (!b || b.type === 'tool_result') return null;
+        if (b.type === 'text' && words == null) words = String(b.text || '');
+      }
+      return words == null ? '' : words;
     }
+    // Lines Claude Code writes into the conversation itself, in the person's place
+    var NOT_A_PROMPT = ['<local-command', '<system-reminder', '[Request interrupted', 'This session is being continued from a previous'];
     var CLAUDE_TYPES = { 'custom-title': 1, 'agent-name': 1, summary: 1, user: 1, assistant: 1, 'session-owner': 1 };
     function claudeLine(a, text) {
       var o;
@@ -765,9 +776,13 @@
         if (o.isMeta || o.isCompactSummary) return;
         var t = isText(o.message && o.message.content);
         if (t == null) return;
-        var head = t.slice(0, 40);
-        if (head.indexOf('<local-command') === 0 || head.indexOf('<system-reminder') === 0) return;
-        var auto = head.indexOf('<task-notification') === 0 || o.promptSource === 'system' || (o.origin && typeof o.origin === 'object' && o.origin.kind);
+        var head = t.slice(0, 60);
+        if (NOT_A_PROMPT.some(function (p) { return head.indexOf(p) === 0; })) return;
+        /* Who sent it. Claude Code marks a message with where it came from: an origin whose kind is "human"
+         * is a person; any other origin (a finished task, another agent, a plugin, a continued plan) is not.
+         * Files without an origin say it with promptSource, where only "system" is not a person. */
+        var from = o.origin && typeof o.origin === 'object' ? o.origin.kind : null;
+        var auto = head.indexOf('<task-notification') === 0 || (from ? from !== 'human' : o.promptSource === 'system');
         bump(a, o.timestamp, auto ? 2 : 1);
       }
     }
@@ -927,5 +942,5 @@
     return { wants: wants, addFile: addFile, open: open, finish: finish };
   }
 
-  return { render: render, charts: charts, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.4.0' };
+  return { render: render, charts: charts, prepare: prepare, clean: clean, sessionReader: sessionReader, claudeReader: sessionReader, modelName: modelName, version: '0.4.1' };
 });

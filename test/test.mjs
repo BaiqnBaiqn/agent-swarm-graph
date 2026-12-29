@@ -67,6 +67,31 @@ test('Claude Code reader counts agents, messages and prompts', () => {
   assert.equal(main.label, 'Fix the login page');
 });
 
+test('a prompt a person typed counts as theirs however Claude Code marks it', () => {
+  // catches: typed prompts counted as automatic because they carry an origin, and prompts with a picture attached not counted at all
+  const r = Swarm.claudeReader();
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  r.addFile('projects/-home-alice-work-my-app/s2.jsonl', [
+    // typed by a person: newer Claude Code marks these with an origin of kind "human", and T3 Code with promptSource "sdk"
+    u({ type: 'user', sessionId: 's2', origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: 'make the header smaller' } }),
+    u({ type: 'user', sessionId: 's2', origin: { kind: 'human' }, promptSource: 'queued', message: { role: 'user', content: [img, { type: 'text', text: 'what is wrong here' }] } }),
+    u({ type: 'user', sessionId: 's2', origin: { kind: 'human' }, message: { role: 'user', content: [img] } }),
+    u({ type: 'user', sessionId: 's2', promptSource: 'sdk', message: { role: 'user', content: [{ type: 'text', text: 'and the footer' }] } }),
+    // not typed by a person
+    u({ type: 'user', sessionId: 's2', origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: '<task-notification>done</task-notification>' } }),
+    u({ type: 'user', sessionId: 's2', origin: { kind: 'auto-continuation' }, message: { role: 'user', content: 'Implement this plan.' } }),
+    // not prompts at all
+    u({ type: 'user', sessionId: 's2', origin: { kind: 'peer' }, isMeta: true, message: { role: 'user', content: 'Another session sent a message' } }),
+    u({ type: 'user', sessionId: 's2', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }),
+    u({ type: 'user', sessionId: 's2', message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.' } }),
+    u({ type: 'user', sessionId: 's2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [img] }, { type: 'text', text: 'a note beside a tool result' }] } }),
+    u({ type: 'assistant', sessionId: 's2', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'ok' }] } }),
+  ].join('\n'));
+  const d = r.finish({ days: 30, now: NOW });
+  assert.deepEqual(d.human, [{ to: d.agents[0].id, n: 4 }]);
+  assert.deepEqual(d.auto, [{ to: d.agents[0].id, n: 2 }]);
+});
+
 test('Claude Code reader keeps no message text and no folder path', () => {
   const out = JSON.stringify(fixture().finish({ days: 0, now: NOW }));
   assert.ok(!out.includes('SECRET-MARKER'));
